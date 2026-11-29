@@ -2,6 +2,17 @@
 
 English | [简体中文](CHANGELOG_zh.md)
 
+## [0.7.1] - 2026-11-29
+
+### Features
+- **Clear status when PC pauses a channel**: When a connected PC client leaves an enabled channel unsubscribed (such as when `PicoET PC Studio` enhanced mouth tracking or an external mouth tracker like Cymple takes over face tracking and `UnifiedPicoModule` subscribes to eye tracking only), the Face card now displays `0.0 Hz` with **Not subscribed by PC (enhanced / external face active)** instead of appearing stalled, and the Eye card shows **Not subscribed by PC** if eye tracking is unsubscribed.
+
+### Design Rationale
+- You can leave both **Transmit eye tracking** and **Transmit face tracking** enabled in Bridge once; PC-side `UnifiedPicoModule` dynamically yields and restores face subscription over `PXR_SUB` whenever an enhanced or external face tracker starts or stops, while the headset dashboard immediately reflects which path is active.
+
+### Notes & Caveats
+- Wire protocol (`BridgeSplit` / `PXR_SUB`) and rootless headset behavior are unchanged; fully compatible with existing `UnifiedPicoModule` (`v0.4.x` / `v0.5.0-beta.1`) and direct-gaze clients.
+
 ## [0.7.0] - 2026-11-17
 
 ### Features
