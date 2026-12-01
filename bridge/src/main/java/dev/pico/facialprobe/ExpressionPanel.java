@@ -48,13 +48,13 @@ final class ExpressionPanel extends LinearLayout {
     ExpressionPanel(Context context) {
         super(context); ui = new BridgeUi(context); localized = BridgePreferences.localized(context);
         chinese = localized.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
-        setOrientation(VERTICAL); setPadding(ui.dp(20), ui.dp(12), ui.dp(20), 0);
+        setOrientation(VERTICAL); setPadding(ui.dp(28), ui.dp(20), ui.dp(28), 0);
         LinearLayout toolbar = ui.row(); addView(toolbar);
         Button back = ui.button(toolbar, "‹", () -> ((Activity) context).finish());
         back.setId(R.id.expression_back); back.setContentDescription(s(R.string.expressions_back));
         back.setLayoutParams(new LayoutParams(ui.dp(48), ui.dp(48))); back.setTextSize(26);
-        TextView title = ui.text(toolbar, s(R.string.expressions_title), 20, TEXT);
-        ui.equally(title, 8); title.setSingleLine(true);
+        TextView title = ui.text(toolbar, s(R.string.expressions_title), 24, TEXT);
+        ui.equally(title, 12); title.setSingleLine(true); title.setTypeface(SERIF);
         freeze = ui.button(toolbar, s(R.string.expressions_freeze), () -> {
             frozen = !frozen;
             if (!frozen) update(BridgeState.expressions, BridgeState.nativeEye, BridgeState.outputs, android.os.SystemClock.elapsedRealtimeNanos(),
@@ -65,27 +65,26 @@ final class ExpressionPanel extends LinearLayout {
         freeze.setLayoutParams(new LayoutParams(-2, ui.dp(48)));
         Button more = ui.button(toolbar, "⋯", () -> {});
         more.setId(R.id.expression_menu); more.setContentDescription(s(R.string.expressions_tools));
-        more.setLayoutParams(new LayoutParams(ui.dp(48), ui.dp(48)));
-        more.setOnClickListener(view -> showTools(more));
-        ui.gap(this, 12);
-        summary = ui.text(this, "", 12, MUTED); summary.setId(R.id.expression_summary);
+        LayoutParams moreParams = new LayoutParams(ui.dp(48), ui.dp(48)); moreParams.leftMargin = ui.dp(8);
+        more.setLayoutParams(moreParams); more.setOnClickListener(view -> showTools(more));
+        ui.gap(this, 14);
+        summary = ui.text(this, "", 13, MUTED); summary.setId(R.id.expression_summary); summary.setTypeface(MONO);
         ui.gap(this, 16);
-        LinearLayout regions = ui.row(); regions.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3));
-        regions.setBackground(ui.shape(SURFACE, BORDER, 14)); addView(regions);
+        LinearLayout regions = ui.track(this);
         int[] labels = {R.string.expressions_region_eyes, R.string.expressions_region_face, R.string.expressions_region_mouth, R.string.native_region};
         int[] ids = {R.id.expression_eyes, R.id.expression_face, R.id.expression_mouth, R.id.expression_native};
         for (int i = 0; i < groups.length; i++) {
             final int selected = i;
             groups[i] = ui.button(regions, s(labels[i]), () -> selectRegion(selected));
-            groups[i].setTextSize(13); groups[i].setPadding(ui.dp(4), ui.dp(10), ui.dp(4), ui.dp(10));
+            groups[i].setTextSize(14); groups[i].setPadding(ui.dp(4), ui.dp(10), ui.dp(4), ui.dp(10));
             groups[i].setId(ids[i]); ui.equally(groups[i], 1);
         }
-        ui.gap(this, 10);
+        ui.gap(this, 12);
         search = new EditText(context); search.setId(R.id.expression_search);
-        search.setSingleLine(true); search.setTextSize(15); search.setTextColor(TEXT);
-        search.setHintTextColor(MUTED); search.setHint(s(R.string.expressions_search));
-        search.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
-        search.setMinHeight(ui.dp(48)); search.setBackground(ui.shape(SURFACE, BORDER, 10));
+        search.setSingleLine(true); search.setTextSize(15); search.setTextColor(TEXT); search.setTypeface(MONO);
+        search.setHintTextColor(FAINT); search.setHint(s(R.string.expressions_search));
+        search.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10));
+        search.setMinHeight(ui.dp(48)); search.setBackground(ui.interactive(INSET, INSET, INSET_STROKE, HOVER_STROKE, ACCENT_SOFT, 12));
         addView(search, new LayoutParams(-1, -2)); search.setVisibility(GONE);
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
@@ -99,7 +98,7 @@ final class ExpressionPanel extends LinearLayout {
         LinearLayout content = ui.column(); scroll.addView(content);
         nativeView = new NativeEyeView(context); content.addView(nativeView, new LayoutParams(-1, -2));
         meters = new Meters(context); content.addView(meters, new LayoutParams(-1, -2));
-        empty = ui.text(content, s(R.string.expressions_empty), 14, MUTED);
+        empty = ui.text(content, s(R.string.expressions_empty), 14, FAINT);
         empty.setId(R.id.expression_empty); empty.setPadding(0, ui.dp(24), 0, 0); empty.setVisibility(GONE);
         selectRegion(0);
     }
@@ -107,7 +106,7 @@ final class ExpressionPanel extends LinearLayout {
     private void selectRegion(int selected) {
         region = selected;
         for (int i = 0; i < groups.length; i++) {
-            groups[i].setSelected(i == selected); ui.styleButton(groups[i], i == selected);
+            groups[i].setSelected(i == selected); ui.styleTab(groups[i], i == selected);
         }
         redraw(); scroll.scrollTo(0, 0);
     }
@@ -123,15 +122,15 @@ final class ExpressionPanel extends LinearLayout {
                 if (search.getVisibility() == GONE) search.setText("");
             } else if (item.getItemId() == 2) { activeOnly = !activeOnly; redraw(); }
             else if (item.getItemId() == 4) {
-                TextView text = new TextView(getContext()); text.setTextColor(TEXT); text.setTextSize(12);
+                TextView text = new TextView(getContext()); text.setTextColor(0xFFD8D2C7); text.setTextSize(12);
                 text.setTypeface(Typeface.MONOSPACE); text.setTextIsSelectable(true); text.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16));
                 text.setText(String.join("\n\n", s(R.string.outputs_hint), TrackingMode.advertise(BridgeState.mode),
                         nativeEye.describe(), snapshot.describe(), outputs.describe()));
                 ScrollView detail = new ScrollView(getContext()); detail.addView(text);
-                new AlertDialog.Builder(getContext()).setTitle(s(R.string.outputs_title)).setView(detail)
+                new AlertDialog.Builder(getContext()).setCustomTitle(ui.dialogTitle(s(R.string.outputs_title))).setView(detail)
                         .setPositiveButton(android.R.string.ok, null).show();
             }
-            else new AlertDialog.Builder(getContext()).setTitle(s(R.string.expressions_about))
+            else new AlertDialog.Builder(getContext()).setCustomTitle(ui.dialogTitle(s(R.string.expressions_about)))
                     .setMessage(s(R.string.expressions_hint) + "\n\n" + s(R.string.expressions_scale) + "\n\n"
                             + s(R.string.expressions_brow_note) + "\n\n"
                             + s(R.string.native_hint) + "\n\n"
@@ -197,7 +196,7 @@ final class ExpressionPanel extends LinearLayout {
         }
         if (activeOnly) reading = s(R.string.expressions_active_filter, reading);
         summary.setText(s(R.string.expressions_status_line, frozen ? "Ⅱ" : "●", reading));
-        summary.setTextColor(frozen ? AMBER : live > 0 ? ACCENT : MUTED);
+        summary.setTextColor(frozen ? AMBER : live > 0 ? SAGE : MUTED);
         freeze.setText(s(frozen ? R.string.expressions_resume : R.string.expressions_freeze));
         freeze.setSelected(frozen); ui.styleButton(freeze, frozen);
         nativeView.setVisibility(region == NATIVE_REGION ? VISIBLE : GONE); meters.setVisibility(region == NATIVE_REGION ? GONE : VISIBLE);
@@ -208,8 +207,7 @@ final class ExpressionPanel extends LinearLayout {
     private final class Meters extends View {
         private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final List<ExpressionCatalog.Row> visible = new ArrayList<>();
-        private final Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
-        private final Typeface regular = Typeface.create("sans-serif", Typeface.NORMAL);
+        private final Typeface medium = MEDIUM, regular = SANS;
         private final float scale = Math.max(1, getResources().getConfiguration().fontScale);
         Meters(Context context) { super(context); setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES); }
         private float d(float dp) { return ui.dp(dp * scale); }
@@ -243,7 +241,7 @@ final class ExpressionPanel extends LinearLayout {
                 boolean lit = active(row.left) || row.right >= 0 && active(row.right);
                 text(canvas, chinese ? row.chinese : row.english, 0, y + d(20), width, 15, lit ? TEXT : MUTED, medium);
                 String codes = ExpressionCatalog.NAMES[row.left] + (row.right < 0 ? "" : " / " + ExpressionCatalog.NAMES[row.right]);
-                text(canvas, codes, 0, y + d(36), width, 10, MUTED, regular);
+                text(canvas, codes, 0, y + d(36), width, 10, FAINT, MONO);
                 if (row.right < 0) meter(canvas, row.left, "", 0, y, width);
                 else {
                     float cell = (width - ui.dp(24)) / 2;
@@ -263,7 +261,7 @@ final class ExpressionPanel extends LinearLayout {
             canvas.drawText(live ? String.format(Locale.ROOT, "%.3f", value) : "—", x + width, y + d(56), paint);
             paint.setTextAlign(Paint.Align.LEFT);
             float top = y + d(64), bottom = top + d(4);
-            paint.setColor(BORDER); canvas.drawRoundRect(x, top, x + width, bottom, d(2), d(2), paint);
+            paint.setColor(RAISED); canvas.drawRoundRect(x, top, x + width, bottom, d(2), d(2), paint);
             if (live) {
                 paint.setColor(ink); canvas.drawRoundRect(x, top, x + width * Math.max(0, Math.min(1, value)), bottom, d(2), d(2), paint);
             }

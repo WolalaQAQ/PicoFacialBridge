@@ -17,7 +17,8 @@ if ($DeclareTrackingPermissions) {
     $manifest = $manifest.Replace('<application ', '<uses-permission android:name="com.picovr.permission.EYE_TRACKING" /><uses-permission android:name="com.picovr.permission.FACE_TRACKING" /><application ')
 }
 $manifest | Set-Content "$out\AndroidManifest.xml" -Encoding utf8
-Checked { & "$bt\aapt2.exe" link -I "$sdk\platforms\android-35\android.jar" --manifest "$out\AndroidManifest.xml" -o "$out\unsigned.apk" }
+Checked { & "$bt\aapt2.exe" compile --dir "$root\probe\src\main\res" -o "$out\res.zip" }
+Checked { & "$bt\aapt2.exe" link -I "$sdk\platforms\android-35\android.jar" --manifest "$out\AndroidManifest.xml" -o "$out\unsigned.apk" "$out\res.zip" }
 $sources = @(Get-ChildItem "$root\probe\src\main\java","$root\shared\src\main\java" -Filter '*.java' -Recurse | Select-Object -ExpandProperty FullName)
 Checked { & "$java\bin\javac.exe" '-J-Duser.language=en' -encoding UTF-8 -source 8 -target 8 -classpath "$sdk\platforms\android-35\android.jar" -d "$out\classes" @sources }
 Checked { & "$java\bin\jar.exe" cf "$out\classes.jar" -C "$out\classes" . }

@@ -3,7 +3,6 @@ package dev.pico.facialprobe;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Typeface;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.View;
@@ -30,7 +29,7 @@ final class NativeEyeView extends LinearLayout {
         chinese = localized.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
         readouts = new Readouts(context); addView(readouts, new LayoutParams(-1, -2));
         readouts.setId(R.id.native_readouts);
-        ui.gap(this, 12); flags = ui.text(this, "", 11, MUTED); flags.setTypeface(Typeface.MONOSPACE);
+        ui.gap(this, 12); flags = ui.text(this, "", 11, FAINT); flags.setTypeface(MONO);
         flags.setTextIsSelectable(true); flags.setId(R.id.native_flags);
     }
     void update(NativeEyeStatus value, long time, int enabledMask, boolean serviceRunning, String query, boolean activeOnly) {
@@ -89,9 +88,9 @@ final class NativeEyeView extends LinearLayout {
         @Override protected void onDraw(Canvas canvas) {
             for (int i = 0; i < visible.size(); i++) {
                 NativeEyeStatus.Row row = visible.get(i); float y = i * d(78), width = getWidth();
-                paint.setTypeface(Typeface.DEFAULT);
+                paint.setTypeface(SANS);
                 text(canvas, chinese ? row.chinese : row.english, 0, y + d(20), width, 15, TEXT);
-                text(canvas, row.code(), 0, y + d(36), width, 10, MUTED);
+                paint.setTypeface(MONO); text(canvas, row.code(), 0, y + d(36), width, 10, FAINT); paint.setTypeface(SANS);
                 if (row.right < 0) meter(canvas, row, row.left, "", 0, y, width);
                 else {
                     float cell = (width - ui.dp(24)) / 2;
@@ -104,14 +103,14 @@ final class NativeEyeView extends LinearLayout {
             boolean live = data(field) == ExpressionStatus.Data.LIVE;
             float value = row.value(snapshot, field);
             int color = live && (value < row.minimum || value > row.maximum) ? AMBER : live ? ACCENT : MUTED;
-            paint.setTypeface(Typeface.DEFAULT);
+            paint.setTypeface(SANS);
             String label = live ? side : side + (side.isEmpty() ? "" : " · ") + state(data(field));
             text(canvas, label, x, y + d(56), width - d(68), 11, MUTED);
-            paint.setTypeface(Typeface.MONOSPACE); paint.setTextSize(d(14)); paint.setColor(color); paint.setTextAlign(Paint.Align.RIGHT);
+            paint.setTypeface(MONO); paint.setTextSize(d(14)); paint.setColor(color); paint.setTextAlign(Paint.Align.RIGHT);
             canvas.drawText(live ? String.format(Locale.ROOT, "%.3f", value) : "—", x + width, y + d(56), paint);
             paint.setTextAlign(Paint.Align.LEFT);
             float top = y + d(64), bottom = top + d(4), zero = x + width * (0 - row.minimum) / (row.maximum - row.minimum);
-            paint.setColor(BORDER); canvas.drawRoundRect(x, top, x + width, bottom, d(2), d(2), paint);
+            paint.setColor(RAISED); canvas.drawRoundRect(x, top, x + width, bottom, d(2), d(2), paint);
             if (live) {
                 float end = x + width * (Math.max(row.minimum, Math.min(row.maximum, value)) - row.minimum) / (row.maximum - row.minimum);
                 paint.setColor(color); canvas.drawRoundRect(Math.min(zero, end), top, Math.max(zero, end), bottom, d(2), d(2), paint);

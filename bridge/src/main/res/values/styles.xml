@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_bg</item>
+        <item name="android:colorBackground">@color/window_bg</item>
+        <item name="android:colorPrimary">@color/window_bg</item>
+        <item name="android:colorPrimaryDark">@color/window_bg</item>
+        <item name="android:colorAccent">#D97757</item>
+        <item name="android:statusBarColor">@color/window_bg</item>
+        <item name="android:navigationBarColor">@color/window_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:alertDialogTheme">@style/AppTheme.Dialog</item>
+        <item name="android:popupMenuStyle">@style/AppTheme.PopupMenu</item>
+    </style>
+    <style name="AppTheme.Dialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#D97757</item>
+        <item name="android:colorBackground">#252421</item>
+        <item name="android:windowBackground">@drawable/bg_panel</item>
+        <item name="android:textColorPrimary">#F0ECE4</item>
+        <item name="android:textColorSecondary">#A69F93</item>
+    </style>
+    <style name="AppTheme.PopupMenu" parent="@android:style/Widget.Material.PopupMenu">
+        <item name="android:popupBackground">@drawable/bg_panel</item>
+    </style>
+    <color name="window_bg">#1A1917</color>
+</resources>
