@@ -58,9 +58,9 @@ class DashboardSourceTest(unittest.TestCase):
         self.assertIn('R.id.expression_native', panel)
         self.assertIn('outputs.describe()', panel)
         self.assertIn('nativeEye.accept(eyes, active ? captureSelection : 0)', self.service)
-        self.assertLess(self.service.index('sendingSocket.send(new DatagramPacket(payload'),
+        self.assertLess(self.service.index('activeTransport.send(activePeerRoute, payload'),
                         self.service.index('outputs.sent(payload, false)'))
-        self.assertLess(self.service.index('socket.send(new DatagramPacket(gazePacket'),
+        self.assertLess(self.service.index('transport.send(gazeRoute, gazePacket'),
                         self.service.index('outputs.sent(gazePacket, true)'))
 
     def test_inspector_keeps_native_eye_last_and_restores_by_id(self):
@@ -89,18 +89,22 @@ class DashboardSourceTest(unittest.TestCase):
         for path in list(JAVA.glob('*.java')) + list(RES.glob('values*/strings.xml')):
             self.assertNotIn('start_on_boot', path.read_text(encoding='utf-8'))
             self.assertNotIn('autostart', path.read_text(encoding='utf-8'))
-        self.assertNotIn('test_boot_startup.py', (ROOT / '.github/workflows/android.yml').read_text())
+        self.assertNotIn('test_boot_startup.py', (ROOT / '.github/workflows/android.yml').read_text(encoding='utf-8'))
 
-    def test_manual_start_reports_missing_wifi_without_waiting(self):
+    def test_manual_start_reports_missing_lan_without_waiting(self):
         setup = self.service.split('private void runBridge() throws Exception {', 1)[1].split('BridgeState.log("BEGIN', 1)[0]
-        self.assertIn('NetworkInterface.getByName("wlan0")', setup)
-        self.assertIn('if (network == null || !network.isUp()) throw', setup)
-        self.assertIn('if (own == null) throw', setup)
-        self.assertIn('candidate instanceof Inet4Address', setup)
+        self.assertIn('BridgeNetwork.discover()', setup)
+        self.assertIn('if (interfaces.isEmpty())', setup)
+        self.assertIn('BridgeState.publishServiceNetwork(BridgeNetwork.Snapshot.EMPTY);', setup)
+        self.assertIn('throw new IllegalStateException', setup)
         for text in ('while (', 'SystemClock.sleep', 'detail_wifi', 'acquire()'):
             self.assertNotIn(text, setup)
         self.assertNotIn('detail_wifi', self.service)
-        self.assertLess(self.service.index('if (own == null) throw'), self.service.index('new TrackingSession'))
+        self.assertLess(self.service.index('if (interfaces.isEmpty())'), self.service.index('new TrackingSession'))
+        network = (JAVA / 'BridgeNetwork.java').read_text(encoding='utf-8')
+        self.assertIn('Inet4Address', network)
+        self.assertIn('"eth"', network)
+        self.assertIn('"wlan0"', network)
 
     def test_expression_display_is_read_only_and_follows_display_frames(self):
         panel = (JAVA / 'ExpressionPanel.java').read_text(encoding='utf-8')
@@ -115,7 +119,7 @@ class DashboardSourceTest(unittest.TestCase):
         self.assertNotIn('nextExpressionsUi', self.service)
         self.assertIn('BridgeState.expressions = expressions.snapshot()', self.service)
         self.assertIn('BridgeState.nativeEye = nativeEye.snapshot(', self.service)
-        self.assertIn('ExpressionStatusTest', (ROOT / 'tests/run-host-tests.sh').read_text())
+        self.assertIn('ExpressionStatusTest', (ROOT / 'tests/run-host-tests.sh').read_text(encoding='utf-8'))
 
     def test_gaze_fields_are_not_aliases_of_avatar_counters(self):
         for name in ('gaze_status', 'gaze_client', 'gaze_id', 'gaze_epoch', 'gaze_lease', 'gaze_data', 'gaze_age', 'gaze_error'):
@@ -167,6 +171,52 @@ class DashboardSourceTest(unittest.TestCase):
         self.assertIn('R.string.peer_unsubscribed_eye', self.activity)
         self.assertIn('R.string.peer_unsubscribed_face', self.activity)
         self.assertIn('out.requestedMask', self.activity)
+
+    def test_normal_user_ux_protections_are_wired(self):
+        self.assertIn('R.id.headset_ip', self.activity)
+        self.assertIn('R.id.copy_ip', self.activity)
+        self.assertIn('R.string.ui_choose_ip_title', self.activity)
+        self.assertIn('R.id.open_settings_button', self.activity)
+        self.assertIn('ACTION_APPLICATION_DETAILS_SETTINGS', self.activity)
+        self.assertIn('R.string.open_settings_failed', self.activity)
+        self.assertIn('pending_action', self.activity)
+        self.assertIn('publishIdleNetwork(', self.activity)
+        self.assertIn('R.string.channel_stopped', self.activity)
+        self.assertIn('R.string.channel_ready', self.activity)
+        self.assertIn('R.string.channel_streaming', self.activity)
+        self.assertIn('R.string.channel_standby', self.activity)
+        self.assertIn('R.string.channel_awaiting_sub', self.activity)
+        self.assertIn('R.string.channel_send_failed', self.activity)
+        self.assertIn('BridgeStatusPolicy.resolve(', self.service)
+        self.assertIn('BridgeStatusPolicy.SendFailureTracker', self.service)
+        self.assertIn('BridgeNetwork.formatEndpoint(', self.service)
+        self.assertIn('AVATAR_SEND_FAILED', self.service)
+        self.assertIn('AVATAR_PEER_RELEASED', self.service)
+        self.assertIn('AVATAR_PEER_ROUTE_LOST', self.service)
+        self.assertIn('GAZE_ROUTE_LOST', self.service)
+        self.assertIn('new BridgeTransport(', self.service)
+        self.assertIn('androidNet.bindSocket(sock)', self.service)
+        self.assertIn('registerNetworkCallback(', self.service)
+        self.assertIn('removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)', self.service)
+        self.assertIn('TRANSPORT_ETHERNET', self.service)
+        self.assertIn('BridgeTransport.routePermits(', self.service)
+        self.assertIn('sendMatchingSubnetDiscovery(', self.service)
+        self.assertIn('hasOperationalRoutes()', self.service)
+        transport = (JAVA / 'BridgeTransport.java').read_text(encoding='utf-8')
+        self.assertIn('Selector.open()', transport)
+        self.assertIn('WILDCARD_REOPENED', transport)
+        self.assertIn('InetAddress.getByAddress(new byte[]{0, 0, 0, 0})', transport)
+        self.assertIn('MAX_PACKETS_PER_CHANNEL', transport)
+        self.assertIn('Refusing to send on unresolved route', transport)
+        self.assertIn('claimServiceNetwork()', self.service)
+        self.assertIn('releaseServiceNetwork()', self.service)
+        cadence = (ROOT / 'tests/check-forwarding-cadence.py').read_text(encoding='utf-8')
+        self.assertIn('status_running', cadence)
+        host_tests = (ROOT / 'tests/run-host-tests.sh').read_text(encoding='utf-8')
+        self.assertIn('BridgeNetworkTest', host_tests)
+        self.assertIn('BridgeTransportTest', host_tests)
+        self.assertIn('-Djava.net.preferIPv6Addresses=true', host_tests)
+        self.assertIn('BridgeStatusPolicyTest', host_tests)
 
 
 if __name__ == '__main__':

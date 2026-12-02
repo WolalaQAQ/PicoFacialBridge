@@ -57,7 +57,7 @@ Verified on **PICO 4 Pro** running **PICO OS 5.13.7** (Android 10 / API 29, `arm
 | **Firmware** | PICO OS 5.13.7 (depends on PICO's internal tracking service and shared-memory layout) |
 | **PC (Avatar tracking)** | Windows with VRCFaceTracking and [UnifiedPicoModule](https://github.com/WolalaQAQ/UnifiedPicoModule) |
 | **PC (Standalone gaze)** | Any client implementing the [gaze subscription protocol](GAZE-PROTOCOL.md) |
-| **Network** | Headset and PC on the same trusted local Wi-Fi network with **UDP 9030** reachable |
+| **Network** | Headset and PC on the same trusted LAN (Wi-Fi or USB-Ethernet) with **UDP 9030** reachable |
 | **VRChat** | Face-tracking-ready avatar with OSC enabled |
 
 ---
@@ -81,7 +81,7 @@ Verified on **PICO 4 Pro** running **PICO OS 5.13.7** (Android 10 / API 29, `arm
 ### 2. Install UnifiedPicoModule on your PC
 
 1. Install the PC receiver module in VRCFaceTracking by following the [UnifiedPicoModule README](https://github.com/WolalaQAQ/UnifiedPicoModule). Disable other PICO modules first to prevent UDP 9030 port conflicts.
-2. By default, `UnifiedPicoModule` discovers the headset automatically via LAN multicast (`239.255.255.250`). If discovery fails or you have multiple headsets on the same network, set the headset's IPv4 address (shown on the **Diagnostics** tab) in `UnifiedPicoModule.json` and restart VRCFT:
+2. By default, `UnifiedPicoModule` discovers the headset automatically via LAN multicast (`239.255.255.250`). If discovery fails or you have multiple headsets on the same network, copy the headset IPv4 address from the **PC connection** card on the **Eye & face** tab, set it in `UnifiedPicoModule.json`, and restart VRCFT:
 
    ```json
    "Bridge": { "IP": "192.168.1.123" }
@@ -116,12 +116,13 @@ Controls avatar tracking sent to `UnifiedPicoModule`:
 
 - **Transmit eye tracking / Transmit face tracking:** Independent channel switches saved automatically and applied immediately. Turning both off pauses capture and transmission while keeping discovery and control alive.
 - **Send rates (Hz):** Counts new source frames successfully sent to the avatar client over the last second. Held frames and keepalives are excluded, so `0 Hz` means no client is connected, the channel is off, the PC did not subscribe to that channel, or no fresh frames are arriving.
-- **Channel intersection rule:** Only channels enabled locally *and* subscribed to by the PC are sent. When the PC subscribes to eye tracking only (for example when `PicoET PC Studio` whole-mouth tracking or an external mouth tracker handles face tracking), eye-region expressions (blink, brows, `EyeWide`, `EyeSquint`, etc.) are still sent alongside native eye data, and the Face card shows `0.0 Hz` with **Not subscribed by PC (enhanced / external face active)** — you can leave **Transmit face tracking** turned on in Bridge so face tracking resumes automatically when the external mouth tracker stops. When only face tracking is active, neither native eye data nor eye-region expressions are sent.
-- **Permissions note:** PICO runs eye and face tracking in one shared algorithm, so both runtime permissions are required even if you only transmit one channel. The switches gate data transmission rather than camera power.
+- **Channel intersection rule:** Only channels enabled locally *and* subscribed to by the PC are sent. When the PC subscribes to eye tracking only (for example when face tracking is disabled in VRCFT, or when an external mouth tracker handles face tracking), eye-region expressions (blink, brows, `EyeWide`, `EyeSquint`, etc.) are still sent alongside native eye data, and the Face card shows `0.0 Hz` with **Not subscribed by PC (disabled on PC or external face active)** — you can leave **Transmit face tracking** turned on in Bridge so face tracking resumes automatically when the PC re-enables it. When only face tracking is active, neither native eye data nor eye-region expressions are sent.
+- **PC connection & Headset IP:** Shows the connected PC address, sent packet count, and the headset's current LAN IPv4 address with a one-tap **Copy headset IP** button for manual `Bridge.IP` setup.
+- **Permissions note:** PICO runs eye and face tracking in one shared algorithm, so both runtime permissions are required even if you only transmit one channel. If permissions were blocked by Android, an **Open app permissions** button appears on the service card.
 
 ### Gaze
 
-Monitors the separate direct native-gaze consumer:
+Optional tab for third-party tools that read raw gaze directly (regular VRChat / VRCFT users do not need to configure this tab):
 
 - Displays subscription state (`Waiting for a subscriber`, `Subscribed`, `Client unsubscribed`, `Subscription expired`, or `Send failed`), client endpoint, subscription ID, epoch, remaining lease, send rate, and packet count.
 - Reports the latest **Native sample** state (`Waiting`, `Fresh · valid combined gaze`, `Fresh sample · invalid gaze`, or `Sample expired`) and source age separately.
@@ -157,9 +158,9 @@ For wire commands, lease renewal, epoch handling, and byte offsets, see [GAZE-PR
 |---|---|
 | **VRCFT cannot find the headset** | Confirm PC and headset are on the same LAN without router client isolation or guest Wi-Fi, and check for VPNs or virtual network adapters. Set `Bridge.IP` explicitly in `UnifiedPicoModule.json`. |
 | **Firewall blocks connection** | Allow VRCFaceTracking to use **UDP 9030** on Private networks in Windows Firewall rather than disabling the firewall globally. |
-| **Connected, but send rate stays at 0 Hz** | Ensure the eye/face transmission switches are enabled, put on and wake the headset, and verify both tracking permissions and PICO system tracking settings are turned on. |
-| **Error or unsupported layout shown** | Open **Diagnostics → Service logs**, copy the error, and check your headset model and PICO OS version. |
-| **Tracking stops after sleep or Wi-Fi change** | Wake the headset, check its current IPv4 address under **Diagnostics**, tap **Restart**, and reconnect VRCFT. |
+| **Connected, but send rate stays at 0 Hz** | If the status shows *Awaiting PC subscription*, replace the legacy `PicoFacialDataModule` with `UnifiedPicoModule`. Otherwise confirm the switches are on, wear and wake the headset, and check both permissions and PICO system tracking settings. |
+| **Error or unsupported layout shown** | Check the hint on the service card, or open **Diagnostics → Service logs** to copy the full error and verify your headset model and PICO OS version. |
+| **Tracking stops after sleep or network change** | Wake the headset; Bridge automatically refreshes LAN multicast on reconnect. If you configured a static `Bridge.IP` and the headset IP changed, update `Bridge.IP` in `UnifiedPicoModule.json` (or remove it to restore automatic discovery) and restart VRCFT. |
 | **Data arrives in VRCFT, but avatar does not move** | Check VRCFT's Output tab, confirm VRChat OSC is enabled, and verify your avatar supports VRCFT parameters. |
 | **APK update fails to install** | Debug keys can differ between builds; uninstall the old app before installing the new APK. Make sure you downloaded the user APK, not the `androidTest` APK. |
 

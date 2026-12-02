@@ -19,7 +19,7 @@ class RootlessBoundaryTest(unittest.TestCase):
         manifest = ET.parse(ROOT/'bridge/src/main/AndroidManifest.xml')
         for activity in manifest.findall('application/activity'):
             self.assertNotIn('PostProcessing', activity.get('{http://schemas.android.com/apk/res/android}name', ''))
-        self.assertNotIn('processingPreview', (ROOT/'bridge/build.gradle').read_text())
+        self.assertNotIn('processingPreview', (ROOT/'bridge/build.gradle').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

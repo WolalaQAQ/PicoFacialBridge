@@ -1,6 +1,7 @@
 package dev.pico.facialprobe;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -9,10 +10,12 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -24,25 +27,35 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import static dev.pico.facialprobe.BridgeUi.*;
 
 public final class BridgeActivity extends Activity {
+    private static final String[] TRACKING_PERMISSIONS = {
+            "com.picovr.permission.EYE_TRACKING",
+            "com.picovr.permission.FACE_TRACKING"
+    };
+    private static final long IDLE_IP_REFRESH_MS = 3000L;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final AtomicBoolean ipProbeRunning = new AtomicBoolean(false);
     private final View[] pages = new View[3];
     private final Button[] tabs = new Button[3];
     private BridgeUi ui;
     private TextView status, serviceHint, modeBadge, logs, eyeRate, faceRate, eyeHealth, faceHealth;
     private View statusDot;
-    private TextView avatarClient, avatarPackets, modeText, address, frames, overruns, diagnosticError;
+    private TextView avatarClient, avatarPackets, headsetIp, modeText, address, frames, overruns, diagnosticError;
     private TextView gazeState, gazeRate, gazePackets, gazeClient, gazeId, gazeEpoch, gazeLease;
     private TextView gazeData, gazeAge, gazeEyeState, gazeError;
-    private Button logButton;
+    private Button startButton, stopButton, restartButton, openSettingsButton, copyIpButton, logButton;
     private SharedPreferences prefs;
     private Context localized;
     private String pending = BridgeService.START;
-    private int selectedTab;
-    private boolean showingLogs;
+    private int selectedTab, lastDotColor = Integer.MIN_VALUE, lastModeTone = Integer.MIN_VALUE;
+    private Boolean lastServiceActive;
+    private boolean showingLogs, permissionBlocked;
+    private long lastIpProbeMs;
     private final Runnable refresh = new Runnable() { public void run() { render(); main.postDelayed(this, 500); } };
 
     @Override public void onCreate(Bundle saved) {
@@ -50,6 +63,11 @@ public final class BridgeActivity extends Activity {
         prefs = BridgePreferences.get(this); ui = new BridgeUi(this);
         if (saved != null) {
             selectedTab = saved.getInt("tab"); showingLogs = saved.getBoolean("logs");
+            permissionBlocked = saved.getBoolean("permission_blocked");
+            String savedPending = saved.getString("pending_action");
+            if (BridgeService.START.equals(savedPending) || BridgeService.RESTART.equals(savedPending)) {
+                pending = savedPending;
+            }
         }
         getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG);
         buildUi();
@@ -59,6 +77,7 @@ public final class BridgeActivity extends Activity {
 
     private void buildUi() {
         localized = BridgePreferences.localized(this);
+        lastDotColor = Integer.MIN_VALUE; lastModeTone = Integer.MIN_VALUE; lastServiceActive = null;
         Configuration configuration = getResources().getConfiguration();
         boolean shortWindow = configuration.screenHeightDp < 600;
         FrameLayout background = new FrameLayout(this); background.setBackground(ui.ambient());
@@ -132,9 +151,9 @@ public final class BridgeActivity extends Activity {
         LinearLayout heading = ui.row(); card.addView(heading);
         TextView caption = ui.text(heading, s(R.string.ui_service), 13, MUTED); ui.equally(caption, 0);
         caption.setTypeface(MEDIUM); caption.setLetterSpacing(0.04f);
-        modeBadge = ui.text(heading, "", 13, ACCENT); modeBadge.setTypeface(MEDIUM);
+        modeBadge = ui.text(heading, "", 13, MUTED); modeBadge.setTypeface(MEDIUM);
         modeBadge.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6));
-        ui.pill(modeBadge, ACCENT);
+        ui.pill(modeBadge, 0);
         modeBadge.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
         ui.gap(card, 12);
         LinearLayout state = ui.row(); card.addView(state);
@@ -145,14 +164,20 @@ public final class BridgeActivity extends Activity {
         ui.equally(status, 0);
         status.setTypeface(SERIF);
         ui.gap(card, 8); serviceHint = ui.text(card, "", 14, MUTED);
+        openSettingsButton = ui.button(card, s(R.string.open_app_settings), this::openAppSettings);
+        openSettingsButton.setId(R.id.open_settings_button);
+        LinearLayout.LayoutParams settingsParams = new LinearLayout.LayoutParams(-1, -2);
+        settingsParams.topMargin = ui.dp(12);
+        openSettingsButton.setLayoutParams(settingsParams);
+        openSettingsButton.setVisibility(View.GONE);
         ui.gap(card, 18);
         LinearLayout actions = ui.row(); card.addView(actions);
-        Button start = ui.button(actions, s(R.string.start), () -> permissionsThen(BridgeService.START));
-        start.setId(R.id.start_button); ui.equally(start, 3); ui.styleButton(start, true);
-        Button stop = ui.button(actions, s(R.string.stop), () -> send(BridgeService.STOP));
-        stop.setId(R.id.stop_button); ui.equally(stop, 3);
-        Button restart = ui.button(actions, s(R.string.restart), () -> permissionsThen(BridgeService.RESTART));
-        restart.setId(R.id.restart_button); ui.equally(restart, 3);
+        startButton = ui.button(actions, s(R.string.start), () -> permissionsThen(BridgeService.START));
+        startButton.setId(R.id.start_button); ui.equally(startButton, 3); ui.styleButton(startButton, true);
+        stopButton = ui.button(actions, s(R.string.stop), () -> send(BridgeService.STOP));
+        stopButton.setId(R.id.stop_button); ui.equally(stopButton, 3);
+        restartButton = ui.button(actions, s(R.string.restart), () -> permissionsThen(BridgeService.RESTART));
+        restartButton.setId(R.id.restart_button); ui.equally(restartButton, 3);
     }
     private void intro(LinearLayout parent, int title, int hint) {
         TextView heading = ui.text(parent, s(title), 22, TEXT); heading.setTypeface(SERIF); ui.gap(parent, 6);
@@ -167,6 +192,10 @@ public final class BridgeActivity extends Activity {
         LinearLayout receiver = ui.card(parent); ui.title(receiver, s(R.string.ui_receiver));
         avatarClient = ui.field(receiver, s(R.string.ui_endpoint), R.id.avatar_client, true);
         avatarPackets = ui.field(receiver, s(R.string.ui_packets), R.id.avatar_packets, false);
+        headsetIp = ui.field(receiver, s(R.string.ui_headset_ip), R.id.headset_ip, true);
+        ui.gap(receiver, 14);
+        copyIpButton = ui.button(receiver, s(R.string.ui_copy_ip), this::copyIp);
+        copyIpButton.setId(R.id.copy_ip);
         ui.text(parent, s(R.string.rate_hint), 13, FAINT); ui.gap(parent, 10);
         ui.text(parent, s(R.string.selection_hint), 13, FAINT);
     }
@@ -256,51 +285,176 @@ public final class BridgeActivity extends Activity {
         toggle.setChecked(prefs.getBoolean(key, true)); parent.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
         toggle.setOnCheckedChangeListener((view, checked) -> { prefs.edit().putBoolean(key, checked).apply(); render(); });
     }
+    private void copySingleIp(String ip) {
+        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("PicoFacialBridge IP", ip));
+        Toast.makeText(this, s(R.string.ui_ip_copied, ip), Toast.LENGTH_SHORT).show();
+    }
+    private void copyIp() {
+        BridgeNetwork.Snapshot net = BridgeState.network;
+        if (net.isEmpty()) return;
+        if (net.active.size() == 1) {
+            copySingleIp(net.primaryIp);
+            return;
+        }
+        List<BridgeNetwork.Active> choices = net.active;
+        String[] labels = new String[choices.size()];
+        for (int i = 0; i < choices.size(); i++) labels[i] = choices.get(i).labeledIp();
+        new AlertDialog.Builder(this)
+                .setCustomTitle(ui.dialogTitle(s(R.string.ui_choose_ip_title)))
+                .setItems(labels, (dialog, which) -> {
+                    if (which >= 0 && which < choices.size()) copySingleIp(choices.get(which).ipv4);
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
     private void copyLogs() {
         String value = BridgeState.logs();
+        if (value.isEmpty()) {
+            Toast.makeText(this, s(R.string.ui_logs_empty), Toast.LENGTH_SHORT).show();
+            return;
+        }
         getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("PicoFacialBridge", value));
         Toast.makeText(this, s(R.string.ui_logs_copied), Toast.LENGTH_SHORT).show();
     }
+    private boolean hasTrackingPermissions() {
+        for (String permission : TRACKING_PERMISSIONS) {
+            if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) return false;
+        }
+        return true;
+    }
+    private void openAppSettings() {
+        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null));
+        try {
+            startActivity(intent);
+        } catch (RuntimeException ignored) {
+            Toast.makeText(this, s(R.string.open_settings_failed), Toast.LENGTH_LONG).show();
+        }
+    }
     private void permissionsThen(String action) {
         pending = action;
-        String[] permissions = {"com.picovr.permission.EYE_TRACKING", "com.picovr.permission.FACE_TRACKING"};
-        for (String permission : permissions) if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) { requestPermissions(permissions, 1); return; }
+        if (!hasTrackingPermissions()) { requestPermissions(TRACKING_PERMISSIONS, 1); return; }
+        permissionBlocked = false;
         send(action);
     }
     private void send(String action) { startForegroundService(new Intent(this, BridgeService.class).setAction(action)); }
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] granted) {
         super.onRequestPermissionsResult(code, permissions, granted);
-        if (code != 1 || granted.length != 2) return;
-        for (int grant : granted) if (grant != PackageManager.PERMISSION_GRANTED) {
-            BridgeState.status = R.string.status_error; BridgeState.detail = R.string.detail_permission; BridgeState.error = ""; render(); return;
+        if (code != 1) return;
+        if (hasTrackingPermissions()) { permissionBlocked = false; send(pending); return; }
+        boolean blocked = false;
+        if (permissions != null && granted != null && permissions.length > 0 && granted.length > 0) {
+            int count = Math.min(permissions.length, granted.length);
+            for (int i = 0; i < count; i++) {
+                if (granted[i] != PackageManager.PERMISSION_GRANTED
+                        && !shouldShowRequestPermissionRationale(permissions[i])) {
+                    blocked = true;
+                }
+            }
         }
-        send(pending);
+        permissionBlocked = blocked;
+        BridgeState.status = R.string.status_error;
+        BridgeState.detail = blocked ? R.string.detail_permission_settings : R.string.detail_permission;
+        BridgeState.error = "";
+        render();
+    }
+    private void refreshLocalIpAsync(long nowMs, boolean force) {
+        if (BridgeState.udp) return;
+        if (!force && nowMs - lastIpProbeMs < IDLE_IP_REFRESH_MS) return;
+        if (!ipProbeRunning.compareAndSet(false, true)) return;
+        lastIpProbeMs = nowMs;
+        final long generation = BridgeState.networkGeneration.get();
+        new Thread(() -> {
+            try {
+                BridgeNetwork.Snapshot snap = BridgeNetwork.snapshot(BridgeNetwork.discover());
+                if (BridgeState.publishIdleNetwork(generation, snap)) main.post(this::render);
+            } catch (Exception ignored) {
+                if (BridgeState.publishIdleNetwork(generation, BridgeNetwork.Snapshot.EMPTY)) main.post(this::render);
+            } finally {
+                ipProbeRunning.set(false);
+            }
+        }, "BridgeIpProbe").start();
+    }
+    private void renderChannelHealth(TextView view, boolean localEnabled, boolean unsubscribed,
+                                     int unsubscribedLabel, boolean sensorLive,
+                                     boolean peerConnected, boolean peerSubscribed) {
+        if (!localEnabled) {
+            view.setText(s(R.string.disabled)); view.setTextColor(MUTED); return;
+        }
+        if (!BridgeState.udp) {
+            view.setText(s(R.string.channel_stopped)); view.setTextColor(MUTED); return;
+        }
+        if (unsubscribed) {
+            view.setText(s(unsubscribedLabel)); view.setTextColor(MUTED); return;
+        }
+        if (peerConnected && BridgeState.avatarSendFailing) {
+            view.setText(s(R.string.channel_send_failed)); view.setTextColor(AMBER); return;
+        }
+        if (peerConnected && !peerSubscribed && BridgeState.peerAwaitingSub) {
+            view.setText(s(R.string.channel_awaiting_sub)); view.setTextColor(AMBER); return;
+        }
+        if (BridgeState.status == R.string.status_waiting) {
+            view.setText(s(R.string.channel_standby)); view.setTextColor(MUTED); return;
+        }
+        if (sensorLive) {
+            view.setText(s(peerSubscribed ? R.string.channel_streaming : R.string.channel_ready));
+            view.setTextColor(SAGE); return;
+        }
+        view.setText(s(R.string.no_data)); view.setTextColor(MUTED);
+    }
+    private void setActionState(Button button, boolean enabled, boolean primary) {
+        button.setEnabled(enabled);
+        button.setAlpha(enabled ? 1f : 0.42f);
+        ui.styleButton(button, primary && enabled);
     }
     private void render() {
         if (status == null) return;
         long nowNanos = SystemClock.elapsedRealtimeNanos(), nowMs = SystemClock.elapsedRealtime();
+        refreshLocalIpAsync(nowMs, false);
         int mask = BridgePreferences.selection(prefs);
         boolean sendEye = (mask & 1) != 0, sendFace = (mask & 2) != 0;
         OutputStatus out = BridgeState.outputs;
-        boolean peerConnected = BridgeState.udp && !BridgeState.client.isEmpty() && out.subscribed;
-        boolean eyeUnsubscribed = sendEye && peerConnected && (out.requestedMask & 1) == 0;
-        boolean faceUnsubscribed = sendFace && peerConnected && (out.requestedMask & 2) == 0;
+        boolean peerConnected = BridgeState.udp && !BridgeState.client.isEmpty();
+        boolean peerSubscribed = peerConnected && out.subscribed;
+        boolean eyeUnsubscribed = sendEye && peerSubscribed && (out.requestedMask & 1) == 0;
+        boolean faceUnsubscribed = sendFace && peerSubscribed && (out.requestedMask & 2) == 0;
         double[] hz = BridgeState.rates.hz(nowNanos);
         eyeRate.setText(s(R.string.ui_value_hz, sendEye && !eyeUnsubscribed && BridgeState.udp ? hz[0] : 0d));
         faceRate.setText(s(R.string.ui_value_hz, sendFace && !faceUnsubscribed && BridgeState.udp ? hz[1] : 0d));
-        eyeHealth.setText(s(!sendEye ? R.string.disabled : eyeUnsubscribed ? R.string.peer_unsubscribed_eye : BridgeState.eye ? R.string.live : R.string.no_data));
-        faceHealth.setText(s(!sendFace ? R.string.disabled : faceUnsubscribed ? R.string.peer_unsubscribed_face : BridgeState.face ? R.string.live : R.string.no_data));
-        eyeHealth.setTextColor(sendEye && !eyeUnsubscribed && BridgeState.eye ? SAGE : MUTED);
-        faceHealth.setTextColor(sendFace && !faceUnsubscribed && BridgeState.face ? SAGE : MUTED);
+        renderChannelHealth(eyeHealth, sendEye, eyeUnsubscribed, R.string.peer_unsubscribed_eye,
+                BridgeState.eye, peerConnected, peerSubscribed);
+        renderChannelHealth(faceHealth, sendFace, faceUnsubscribed, R.string.peer_unsubscribed_face,
+                BridgeState.face, peerConnected, peerSubscribed);
         status.setText(s(BridgeState.status)); serviceHint.setText(s(BridgeState.detail));
-        ui.dot(statusDot, BridgeState.status == R.string.status_running ? SAGE :
-                BridgeState.status == R.string.status_error ? RED : BridgeState.status == R.string.status_starting ? AMBER : FAINT);
+        int dotColor = BridgeState.status == R.string.status_running ? SAGE :
+                BridgeState.status == R.string.status_error ? RED :
+                BridgeState.status == R.string.status_starting || BridgeState.status == R.string.status_waiting
+                        || BridgeState.status == R.string.status_paused ? AMBER : FAINT;
+        if (dotColor != lastDotColor) { ui.dot(statusDot, dotColor); lastDotColor = dotColor; }
+        boolean serviceActive = BridgeState.udp || BridgeState.status == R.string.status_starting
+                || BridgeState.status == R.string.status_waiting || BridgeState.status == R.string.status_paused;
+        if (lastServiceActive == null || lastServiceActive != serviceActive) {
+            setActionState(startButton, !serviceActive, true);
+            setActionState(stopButton, serviceActive, false);
+            setActionState(restartButton, serviceActive, false);
+            lastServiceActive = serviceActive;
+        }
+        boolean showSettings = !hasTrackingPermissions() && (permissionBlocked
+                || BridgeState.detail == R.string.detail_permission_settings);
+        openSettingsButton.setVisibility(showSettings ? View.VISIBLE : View.GONE);
         avatarClient.setText(BridgeState.client.isEmpty() ? s(BridgeState.clientMessage) : BridgeState.client);
         avatarPackets.setText(s(R.string.ui_value_count, BridgeState.packets));
+        BridgeNetwork.Snapshot net = BridgeState.network;
+        headsetIp.setText(net.isEmpty() ? s(R.string.ui_no_lan) : net.labeledAddresses);
+        boolean canCopyIp = !net.isEmpty();
+        copyIpButton.setEnabled(canCopyIp);
+        copyIpButton.setAlpha(canCopyIp ? 1f : 0.42f);
         TrackingMode.Info mode = BridgeState.mode;
         modeBadge.setText(s(mode.enhance ? R.string.ui_mode_enhanced : R.string.ui_mode_normal));
+        int modeTone = mode.enhance ? ACCENT : 0;
+        if (modeTone != lastModeTone) { ui.pill(modeBadge, modeTone); lastModeTone = modeTone; }
         modeText.setText(s(R.string.mode_line, mode.enhance ? s(R.string.mode_enhance, mode.plugin) : s(R.string.mode_normal)));
-        address.setText(BridgeState.udp ? BridgeState.address : s(R.string.status_stopped));
+        address.setText(BridgeState.udp ? (BridgeState.address.isEmpty() ? s(R.string.ui_no_lan) : BridgeState.address)
+                : s(R.string.status_stopped));
         frames.setText(s(R.string.ui_value_frames, BridgeState.eyeFrames, BridgeState.faceFrames));
         overruns.setText(s(R.string.ui_value_count, BridgeState.ringOverruns));
         diagnosticError.setText(BridgeState.error.isEmpty() ? s(R.string.ui_no_error) : BridgeState.error);
@@ -346,8 +500,22 @@ public final class BridgeActivity extends Activity {
     }
     @Override public void onSaveInstanceState(Bundle saved) {
         saved.putInt("tab", selectedTab); saved.putBoolean("logs", showingLogs);
+        saved.putBoolean("permission_blocked", permissionBlocked);
+        saved.putString("pending_action", pending);
         super.onSaveInstanceState(saved);
     }
-    @Override public void onResume() { super.onResume(); main.post(refresh); }
+    @Override public void onResume() {
+        super.onResume();
+        if (hasTrackingPermissions() && (BridgeState.detail == R.string.detail_permission
+                || BridgeState.detail == R.string.detail_permission_settings)) {
+            permissionBlocked = false;
+            if (!BridgeState.udp) {
+                BridgeState.status = R.string.status_stopped;
+                BridgeState.detail = R.string.detail_initial;
+            }
+        }
+        refreshLocalIpAsync(SystemClock.elapsedRealtime(), true);
+        main.post(refresh);
+    }
     @Override public void onPause() { main.removeCallbacks(refresh); super.onPause(); }
 }

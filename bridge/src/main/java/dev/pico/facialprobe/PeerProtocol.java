@@ -6,10 +6,16 @@ import java.util.Arrays;
 /** Single-peer session and subscription state machine; payloads and source endpoint must match exactly. */
 final class PeerProtocol {
     static final byte[] PING = new byte[]{'M','A','R','C','O',0};
-    private static final byte[] DISCOVER = "DISCOVER_DAEMON".getBytes(StandardCharsets.US_ASCII);
+    static final byte[] DISCOVER = "DISCOVER_DAEMON".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] POLO = "POLO".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] STOP = "STOP".getBytes(StandardCharsets.US_ASCII);
     private static final String SUBSCRIBE = "PXR_SUB id=[0-9a-f]{16} mask=[0-3]";
+    private static final long PENDING_DISCOVERY_WINDOW_MS = 5000L;
+
+    static boolean isDiscover(byte[] bytes) { return Arrays.equals(bytes, DISCOVER); }
+    static boolean isSubscribe(byte[] bytes) {
+        return bytes != null && new String(bytes, StandardCharsets.US_ASCII).matches(SUBSCRIBE);
+    }
     private String endpoint;
     private boolean awaiting;
     private boolean discovery;
@@ -18,6 +24,64 @@ final class PeerProtocol {
     private String subscriptionId;
     private int requestedMask, effectiveMask = -1;
     private long epoch;
+    private String pendingDiscoverySender;
+    private long pendingDiscoveryUntilMs;
+    private boolean replacedSubscription;
+
+    boolean matchesSubscription(byte[] bytes) {
+        if (!subscribed() || bytes == null) return false;
+        String control = new String(bytes, StandardCharsets.US_ASCII);
+        if (!control.matches(SUBSCRIBE)) return false;
+        return subscriptionId.equals(control.substring(11, 27))
+                && requestedMask == (control.charAt(33) - '0');
+    }
+
+    /** Arms a 5-second window for a follow-up pinned PXR_SUB after ambiguous multicast discovery. */
+    void armPendingDiscovery(String sender, long nowMs) {
+        if (sender == null || sender.isEmpty()) return;
+        pendingDiscoverySender = sender;
+        pendingDiscoveryUntilMs = nowMs + PENDING_DISCOVERY_WINDOW_MS;
+    }
+
+    boolean takeReplacedSubscription() {
+        boolean result = replacedSubscription;
+        replacedSubscription = false;
+        return result;
+    }
+
+    /**
+     * Dispatches a control packet that arrived on a verified pinned route (already checked by
+     * BridgeTransport.routePermits). A matching duplicate PXR_SUB does NOT consume the armed
+     * rediscovery window; only committing a fresh/replacement handshake consumes it.
+     */
+    boolean receivePinned(String sender, byte[] bytes, long nowMs) {
+        replacedSubscription = false;
+        if (pendingDiscoverySender != null && nowMs > pendingDiscoveryUntilMs) {
+            pendingDiscoverySender = null;
+            pendingDiscoveryUntilMs = 0;
+        }
+        if (sender != null && sender.equals(pendingDiscoverySender)
+                && nowMs <= pendingDiscoveryUntilMs && isSubscribe(bytes)) {
+            if (endpoint != null && !endpoint.equals(sender)) return false;
+            if (matchesSubscription(bytes)) {
+                return receive(sender, bytes, nowMs);
+            }
+            boolean replacing = connected() && subscribed();
+            boolean accepted = receive(sender, DISCOVER, nowMs) && receive(sender, bytes, nowMs);
+            if (accepted) {
+                pendingDiscoverySender = null;
+                pendingDiscoveryUntilMs = 0;
+                replacedSubscription = replacing;
+            }
+            return accepted;
+        }
+        boolean accepted = receive(sender, bytes, nowMs);
+        if (accepted && isDiscover(bytes)) {
+            pendingDiscoverySender = null;
+            pendingDiscoveryUntilMs = 0;
+        }
+        return accepted;
+    }
 
     /** No tracking datagram is sent before the PC has subscribed. */
     boolean subscribed() { return subscriptionId != null; }
@@ -73,6 +137,8 @@ final class PeerProtocol {
     }
     void clear() {
         endpoint = null; awaiting = false; discovery = false;
+        pendingDiscoverySender = null; pendingDiscoveryUntilMs = 0;
+        replacedSubscription = false;
         clearSubscription();
     }
 }

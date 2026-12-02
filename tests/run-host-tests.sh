@@ -6,8 +6,10 @@ out=build/host-tests
 mkdir -p "$out"
 javac -encoding UTF-8 -d "$out" \
   shared/src/main/java/dev/pico/facialprobe/{TrackingBuffer,TrackingData,TrackingMode,StreamHealth,ResourceScope,FramePump,DeliveryLedger,TransmissionRates,XDeliveryStats}.java \
-  bridge/src/main/java/dev/pico/facialprobe/{PeerProtocol,GazeSubscription,GazeStatus,ExpressionStatus,ExpressionCatalog,NativeEyeStatus,OutputStatus}.java \
-  tests/{TrackingBufferTest,PeerProtocolTest,CadenceTest,ForwardingTest,IndependentExpressionTest,GazeSubscriptionTest,GazeStatusTest,ExpressionStatusTest,NativeEyeStatusTest,GazeLoopbackServer}.java
-for test in TrackingBufferTest PeerProtocolTest CadenceTest ForwardingTest IndependentExpressionTest GazeSubscriptionTest GazeStatusTest ExpressionStatusTest NativeEyeStatusTest; do
+  bridge/src/main/java/dev/pico/facialprobe/{BridgeNetwork,BridgeTransport,BridgeStatusPolicy,PeerProtocol,GazeSubscription,GazeStatus,ExpressionStatus,ExpressionCatalog,NativeEyeStatus,OutputStatus}.java \
+  tests/{TrackingBufferTest,PeerProtocolTest,CadenceTest,ForwardingTest,IndependentExpressionTest,GazeSubscriptionTest,GazeStatusTest,ExpressionStatusTest,NativeEyeStatusTest,BridgeNetworkTest,BridgeTransportTest,BridgeStatusPolicyTest,GazeLoopbackServer}.java
+for test in TrackingBufferTest PeerProtocolTest CadenceTest ForwardingTest IndependentExpressionTest GazeSubscriptionTest GazeStatusTest ExpressionStatusTest NativeEyeStatusTest BridgeNetworkTest BridgeTransportTest BridgeStatusPolicyTest; do
   java -cp "$out" "dev.pico.facialprobe.$test"
 done
+# Verify IPv4 wildcard bind under Android 10's IPv6-default InetSocketAddress behavior.
+java -Djava.net.preferIPv6Addresses=true -cp "$out" dev.pico.facialprobe.BridgeTransportTest

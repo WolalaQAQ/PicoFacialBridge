@@ -8,7 +8,7 @@ This document specifies the direct UDP subscription protocol that lets a PC gaze
 
 ## Transport & Coexistence
 
-- **Headset endpoint:** Reuses PicoFacialBridge's existing **UDP 9030** socket on `wlan0`.
+- **Headset endpoint:** Reuses PicoFacialBridge's existing **UDP 9030** listener on active LAN interfaces (Wi-Fi or USB-Ethernet).
 - **Client endpoint:** The gaze client binds its own PC UDP port (typically an ephemeral port) and sends commands directly to `<headset-ipv4>:9030`. Acknowledgements and data packets return to that exact client IP and port. Do not bind PC port `9030` (used by `UnifiedPicoModule`).
 - **Coexistence with BridgeSplit:** PicoFacialBridge serves one BridgeSplit avatar client and one standalone gaze client concurrently. Their subscription IDs, epochs, stop commands, and timeouts are completely separate.
 - **Single gaze owner:** A second gaze endpoint cannot take over an active gaze subscription until the current lease expires or the active owner unsubscribes.

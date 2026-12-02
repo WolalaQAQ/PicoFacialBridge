@@ -57,7 +57,33 @@ public final class BridgeUiTest extends Instrumentation {
         Activity started = waitForMonitorWithTimeout(monitor, 10000);
         removeMonitor(monitor);
         if (started == null) throw new IllegalStateException("Expression inspector did not open within 10 seconds");
-        monitorActivity = (ExpressionActivity) started; waitForIdleSync();
+        monitorActivity = (ExpressionActivity) started;
+        // ExpressionActivity ticks Choreographer at display refresh rate, which can starve waitForIdleSync().
+        runOnMainSync(() -> {}); SystemClock.sleep(150);
+    }
+    private void transportSmokeTest() throws Exception {
+        int port;
+        try (java.net.DatagramSocket probe = new java.net.DatagramSocket(new java.net.InetSocketAddress("127.0.0.1", 0))) {
+            port = probe.getLocalPort();
+        }
+        BridgeNetwork.Active lo = new BridgeNetwork.Active("lo", "127.0.0.1", 8, false, null);
+        try (BridgeTransport transport = new BridgeTransport(port, "239.255.255.250", null, msg -> {});
+             java.net.DatagramSocket client = new java.net.DatagramSocket(new java.net.InetSocketAddress("127.0.0.1", 0))) {
+            client.setSoTimeout(1000);
+            BridgeTransport.SyncResult synced = transport.sync(java.util.Collections.singletonList(lo), true);
+            check(synced.allHealthy && transport.localPort() == port, "Android runtime opens IPv4 wildcard and bound channel");
+            byte[] discover = "DISCOVER_DAEMON".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            client.send(new java.net.DatagramPacket(discover, discover.length, java.net.InetAddress.getByName("127.0.0.1"), port));
+            java.util.List<BridgeTransport.Inbound> in = transport.poll(500);
+            check(in.size() == 1 && in.get(0).route.isPinned(), "Android runtime receives datagram on selector");
+            byte[] reply = "PXR_MODE mode=normal".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            transport.send(in.get(0).route, reply, in.get(0).sender);
+            byte[] buf = new byte[64];
+            java.net.DatagramPacket resp = new java.net.DatagramPacket(buf, buf.length);
+            client.receive(resp);
+            check("127.0.0.1".equals(resp.getAddress().getHostAddress()) && resp.getPort() == port,
+                    "Android runtime replies from exact source IP and port");
+        }
     }
     private void inspectorTest() {
         openMonitor();
@@ -119,7 +145,7 @@ public final class BridgeUiTest extends Instrumentation {
             click(R.id.expression_freeze);
             check(text(R.id.expression_summary).contains("0 项有效"), "Resume reads current snapshot");
         });
-        waitForIdleSync(); screenshot("ui-expressions.png");
+        runOnMainSync(() -> {}); SystemClock.sleep(100); screenshot("ui-expressions.png");
         runOnMainSync(() -> click(R.id.expression_back)); waitForIdleSync(); monitorActivity = null;
         runOnMainSync(() -> {
             check(activity.findViewById(R.id.page_diagnostics).getVisibility() == View.VISIBLE, "Return preserves diagnostics");
@@ -213,7 +239,8 @@ public final class BridgeUiTest extends Instrumentation {
             runOnMainSync(() -> click(R.id.tab_gaze));
             waitForIdleSync(); screenshot("ui-gaze.png");
             inspectorTest();
-            result.putString("stream", "PASS: " + checks + " bilingual UI/persistence/selection checks\n");
+            transportSmokeTest();
+            result.putString("stream", "PASS: " + checks + " bilingual UI/persistence/selection/transport checks\n");
             resultCode = Activity.RESULT_OK;
         } catch (Throwable failure) {
             result.putString("stream", "FAIL: " + failure + "\n");

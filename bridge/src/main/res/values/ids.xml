@@ -8,6 +8,7 @@
     <item name="start_button" type="id" />
     <item name="stop_button" type="id" />
     <item name="restart_button" type="id" />
+    <item name="open_settings_button" type="id" />
     <item name="status" type="id" />
     <item name="mode" type="id" />
     <item name="tab_avatar" type="id" />
@@ -32,6 +33,8 @@
     <item name="page_diagnostics" type="id" />
     <item name="avatar_client" type="id" />
     <item name="avatar_packets" type="id" />
+    <item name="headset_ip" type="id" />
+    <item name="copy_ip" type="id" />
     <item name="eye_health" type="id" />
     <item name="face_health" type="id" />
     <item name="gaze_status" type="id" />

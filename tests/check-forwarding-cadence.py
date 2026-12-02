@@ -11,7 +11,7 @@ parser.add_argument('--start', required=True, help='HH:MM:SS.mmm')
 parser.add_argument('--end', required=True, help='HH:MM:SS.mmm')
 parser.add_argument('--output')
 args = parser.parse_args()
-pattern = re.compile(r'^\d\d-\d\d (\d\d:\d\d:\d\d\.\d+) .*STATE Running .*frames=(\d+)/(\d+) packets=(\d+)')
+pattern = re.compile(r'^\d\d-\d\d (\d\d:\d\d:\d\d\.\d+) .*STATE (?:status_running|Running) .*frames=(\d+)/(\d+) packets=(\d+)')
 rows = []
 for line in pathlib.Path(args.log).read_text(encoding='utf-8-sig', errors='replace').splitlines():
     match = pattern.search(line)
