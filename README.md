@@ -66,11 +66,11 @@ Verified on **PICO 4 Pro** running **PICO OS 5.13.7** (Android 10 / API 29, `arm
 
 ### 1. Install the APK on your headset
 
-1. Download `PicoFacialBridge-v<version>-arm64-v8a-debug.apk` (for example `PicoFacialBridge-v0.7.0-arm64-v8a-debug.apk`) from [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases). Do not download the GitHub source ZIP.
+1. Download `PicoFacialBridge-v<version>-arm64-v8a-debug.apk` (for example `PicoFacialBridge-v0.8.0-arm64-v8a-debug.apk`) from [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases). Do not download the GitHub source ZIP.
 2. Sideload the APK with your usual headset file manager or installer. If you prefer ADB, enable Developer Mode and USB Debugging, connect the headset, and run:
 
    ```sh
-   adb install -r PicoFacialBridge-v0.7.0-arm64-v8a-debug.apk
+   adb install -r PicoFacialBridge-v0.8.0-arm64-v8a-debug.apk
    ```
 
 3. Open **PicoFacialBridge** from the headset's 2D app library. Ensure eye and face tracking are enabled in PICO system settings, tap **Start**, and grant both tracking permissions when prompted.

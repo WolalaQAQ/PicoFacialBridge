@@ -66,11 +66,11 @@ flowchart LR
 
 ### 1. 在头显上安装 APK
 
-1. 从 [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases) 下载 `PicoFacialBridge-v<版本>-arm64-v8a-debug.apk`（例如 `PicoFacialBridge-v0.7.0-arm64-v8a-debug.apk`）。Release 页面附带的源码 ZIP 不是安装包。
+1. 从 [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases) 下载 `PicoFacialBridge-v<版本>-arm64-v8a-debug.apk`（例如 `PicoFacialBridge-v0.8.0-arm64-v8a-debug.apk`）。Release 页面附带的源码 ZIP 不是安装包。
 2. 使用头显内的文件管理器或常用侧载工具安装。如果习惯使用 ADB，开启开发者模式与 USB 调试后连接头显并执行：
 
    ```sh
-   adb install -r PicoFacialBridge-v0.7.0-arm64-v8a-debug.apk
+   adb install -r PicoFacialBridge-v0.8.0-arm64-v8a-debug.apk
    ```
 
 3. 在头显的 2D 应用列表中打开 **PicoFacialBridge**。确认系统设置里已开启眼动与面部追踪，点击**启动**，并授予应用请求的两项追踪权限。

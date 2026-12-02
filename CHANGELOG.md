@@ -2,6 +2,23 @@
 
 English | [简体中文](CHANGELOG_zh.md)
 
+## [0.8.0] - 2026-12-03
+
+### Features
+- **Multi-LAN UDP transport (Wi-Fi, USB-Ethernet, USB tethering)**: Replaced the Wi-Fi-only socket with a single-selector non-blocking IPv4 transport that discovers and binds Wi-Fi, USB-Ethernet (including direct link-local `169.254.x.x`), and USB tethering interfaces while filtering out VPN and virtual adapters. Each interface binds its own local IPv4 address and Android `Network` handle, recovers automatically from repeated listener errors, reconciles USB interfaces periodically, and releases only the affected consumer when a link drops or changes network identity.
+- **Headset IP display and one-tap copy**: The **PC connection** card now displays the headset's active LAN IPv4 address(es) even before the service starts, with a one-tap copy button (and an address picker when multiple interfaces are active) for pinned-IP PC setup.
+- **Actionable onboarding, permission recovery, and status feedback**: Added a direct **Open app settings** button when Android stops showing permission prompts, immediate error feedback if no active LAN is available on Start, clearer guidance when a PC client connects without sending `PXR_SUB` (such as legacy `PicoFacialDataModule`), and distinct states for standby, local pause, send recovery, and standalone gaze waiting. Foreground notifications now follow the same resolved service phase as the dashboard and refresh immediately on language switches.
+- **Warm-dark UI and icon refresh**: Updated both Bridge and Probe layouts, cards, and adaptive launcher icons to a warm-dark theme.
+
+### Design Rationale
+- Explicit IPv4 `0.0.0.0` binding avoids `UnsupportedAddressTypeException` on Android 10's IPv6-default NIO wildcard, and per-route `(interface, IPv4, networkHandle)` ownership prevents cross-LAN interference when two networks share overlapping private subnets.
+- Separating control and data send-failure windows lets transient route blips recover on retry before evicting a peer, while keeping a short duplicate-safe rediscovery window lets PC clients reconnect cleanly after an unclean restart without `STOP`.
+
+### Notes & Caveats
+- Wire protocols (`BridgeSplit`, `PXR_SUB`, and standalone native gaze) and the rootless boundary are unchanged; existing `UnifiedPicoModule` and direct-gaze clients remain compatible.
+- Verified with all 12 host Java test suites (including IPv6-default binding, route isolation, and multicast recovery), Python contract and inspector checks, bilingual resource checks, Gradle build/lint, and on a PICO 4 Pro (Android 10) via `BridgeUiTest` (64 checks) plus live LAN multicast/unicast/restart/gaze/STOP tests.
+- CI release APKs use an ephemeral debug signature; if Android rejects an in-place upgrade due to a signature mismatch, uninstall the previous build before installing the new APK.
+
 ## [0.7.1] - 2026-11-29
 
 ### Features
