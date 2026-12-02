@@ -10,14 +10,16 @@
 - **更清晰的引导、权限恢复与状态反馈**：权限被系统永久拒绝时提供**打开应用设置**直达按钮；启动前无可用局域网时立即报错提示；PC 连接后未发送 `PXR_SUB`（例如误用旧版 `PicoFacialDataModule`）时明确提示切换 `UnifiedPicoModule`；区分待机、本地暂停、发送恢复中与独立视线等待样本状态。通知栏文案与主界面状态完全同步，切换中英文即时刷新。
 - **暖暗主题与图标升级**：Bridge 与 Probe 界面、卡片及自适应应用图标统一升级为暖暗视觉风格。
 
+- **正式签名 Release 构建**：官方 GitHub Releases 现改为发布非调试版 `release` APK（`PicoFacialBridge-v0.8.0-arm64-v8a-release.apk`），并使用固定持久化密钥签名，后续版本可直接覆盖升级不丢配置。
+
 ### 设计理由
 - 显式绑定 IPv4 `0.0.0.0` 可避免 Android 10 默认 IPv6 通配地址触发的 `UnsupportedAddressTypeException`；按 `(网卡, IPv4, networkHandle)` 校验路由归属可在多张局域网网段重叠时防止串网或误中断。
 - 将控制包与数据包发送失败分开计时，避免短暂网络抖动误踢客户端；保留防重复包干扰的短时重发现窗口，确保 PC 端未发 `STOP` 异常重启后也能顺利切到新订阅继续推流。
 
 ### 注意事项
 - 不改动现有 `BridgeSplit`、`PXR_SUB` 及独立视线协议格式与免 Root 边界，与现有 `UnifiedPicoModule` 及独立视线客户端完全兼容。
-- 已通过全部 12 组主机 Java 单测（含 IPv6 默认绑定、路由隔离与组播恢复）、Python 契约与追踪面板校验、双语资源一致性、Gradle 构建与 lint，以及 PICO 4 Pro（Android 10）真机 `BridgeUiTest`（64 项）与真实局域网组播／单播／重启／独立视线／`STOP` 端到端实测。
-- CI 构建的 Release APK 使用临时 debug 签名，覆盖安装若提示签名冲突，先卸载旧版再安装即可。
+- 已通过全部 12 组主机 Java 单测（含 IPv6 默认绑定、路由隔离与组播恢复）、Python 契约与追踪面板校验、双语资源一致性、Gradle release/debug 构建与 lint，以及 PICO 4 Pro（Android 10）真机 `BridgeUiTest`（64 项）与真实局域网组播／单播／重启／独立视线／`STOP` 端到端实测。
+- 从旧版 `v0.7.x` 的 debug 签名构建升级到本正式签名版时，需先卸载旧版一次再安装 `v0.8.0`；之后的新版本将沿用同一持久化签名密钥，支持直接覆盖升级。
 
 ## [0.7.1] - 2026-11-29
 

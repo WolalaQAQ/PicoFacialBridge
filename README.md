@@ -66,17 +66,17 @@ Verified on **PICO 4 Pro** running **PICO OS 5.13.7** (Android 10 / API 29, `arm
 
 ### 1. Install the APK on your headset
 
-1. Download `PicoFacialBridge-v<version>-arm64-v8a-debug.apk` (for example `PicoFacialBridge-v0.8.0-arm64-v8a-debug.apk`) from [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases). Do not download the GitHub source ZIP.
+1. Download `PicoFacialBridge-v<version>-arm64-v8a-release.apk` (for example `PicoFacialBridge-v0.8.0-arm64-v8a-release.apk`) from [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases). Do not download the GitHub source ZIP.
 2. Sideload the APK with your usual headset file manager or installer. If you prefer ADB, enable Developer Mode and USB Debugging, connect the headset, and run:
 
    ```sh
-   adb install -r PicoFacialBridge-v0.8.0-arm64-v8a-debug.apk
+   adb install -r PicoFacialBridge-v0.8.0-arm64-v8a-release.apk
    ```
 
 3. Open **PicoFacialBridge** from the headset's 2D app library. Ensure eye and face tracking are enabled in PICO system settings, tap **Start**, and grant both tracking permissions when prompted.
 
 > [!NOTE]
-> Release APKs use an automatically generated debug signature that can differ between builds. If Android rejects an in-place update due to a signature mismatch, verify the download source, uninstall the previous version, and install the new APK. Uninstalling resets saved app preferences.
+> Starting with `v0.8.0`, official releases use a persistent release signing key so future releases can upgrade in place without losing preferences. If you are upgrading from an older `v0.7.x` debug-signed release, uninstall the old app once before installing the new release APK.
 
 ### 2. Install UnifiedPicoModule on your PC
 
@@ -162,7 +162,7 @@ For wire commands, lease renewal, epoch handling, and byte offsets, see [GAZE-PR
 | **Error or unsupported layout shown** | Check the hint on the service card, or open **Diagnostics → Service logs** to copy the full error and verify your headset model and PICO OS version. |
 | **Tracking stops after sleep or network change** | Wake the headset; Bridge automatically refreshes LAN multicast on reconnect. If you configured a static `Bridge.IP` and the headset IP changed, update `Bridge.IP` in `UnifiedPicoModule.json` (or remove it to restore automatic discovery) and restart VRCFT. |
 | **Data arrives in VRCFT, but avatar does not move** | Check VRCFT's Output tab, confirm VRChat OSC is enabled, and verify your avatar supports VRCFT parameters. |
-| **APK update fails to install** | Debug keys can differ between builds; uninstall the old app before installing the new APK. Make sure you downloaded the user APK, not the `androidTest` APK. |
+| **APK update fails to install** | Upgrading from an older `v0.7.x` debug-signed build (or between a local debug build and an official release) requires uninstalling the old app once. Starting with `v0.8.0`, official release APKs share a persistent signing key. Make sure you downloaded the release APK, not the `androidTest` APK. |
 
 When [opening an issue](https://github.com/WolalaQAQ/PicoFacialBridge/issues), include the app version, headset model, PICO OS version, VRCFT/module versions, reproduction steps, and sanitized diagnostic logs. Do not upload raw biometric samples, device identifiers, or signing keys.
 

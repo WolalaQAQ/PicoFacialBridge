@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to build and publish (e.g. v0.5.0); blank = CI only'
+        description: 'Existing tag to build and publish (e.g. v0.8.0); blank = CI only'
         required: false
         type: string
 
@@ -65,24 +65,63 @@ jobs:
         shell: pwsh
         run: ./tests/check-translations.ps1
 
-      - name: Build and lint the bridge
-        run: >-
-          bash ./gradlew --no-daemon --stacktrace
-          :bridge:assembleDebug :bridge:assembleDebugAndroidTest :bridge:lintDebug
-
-      - name: Check release contents and tag version
+      - name: Decode release signing keystore when available
+        id: signing
+        env:
+          BRIDGE_KEYSTORE_BASE64: ${{ secrets.BRIDGE_KEYSTORE_BASE64 }}
+          BRIDGE_KEYSTORE_PASSWORD: ${{ secrets.BRIDGE_KEYSTORE_PASSWORD }}
         shell: bash
         run: |
-          python3 tests/test_apk_distribution.py
-          # Gradle automatically signs debug APKs; no keystore setup is required.
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose \
-            bridge/build/outputs/apk/debug/bridge-debug.apk
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c 4 \
-            bridge/build/outputs/apk/debug/bridge-debug.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging \
-            bridge/build/outputs/apk/debug/bridge-debug.apk > build/apk-badging.txt
+          set -euo pipefail
+          if [[ -n "$BRIDGE_KEYSTORE_BASE64" && -n "$BRIDGE_KEYSTORE_PASSWORD" ]]; then
+            keystore_path="$RUNNER_TEMP/bridge-release.jks"
+            printf '%s' "$BRIDGE_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+            chmod 600 "$keystore_path"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=$keystore_path" >> "$GITHUB_OUTPUT"
+          else
+            if [[ -n "$RELEASE_TAG" ]]; then
+              echo "::error::Release builds require persistent BRIDGE_KEYSTORE_BASE64 and BRIDGE_KEYSTORE_PASSWORD secrets"
+              exit 1
+            fi
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and lint the bridge
+        env:
+          BRIDGE_KEYSTORE_FILE: ${{ steps.signing.outputs.keystore_path }}
+          BRIDGE_KEYSTORE_PASSWORD: ${{ secrets.BRIDGE_KEYSTORE_PASSWORD }}
+          BRIDGE_KEY_ALIAS: ${{ secrets.BRIDGE_KEY_ALIAS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tasks=(:bridge:assembleDebug :bridge:assembleDebugAndroidTest :bridge:lintDebug)
+          if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
+            tasks+=(:bridge:assembleRelease :bridge:lintRelease)
+          fi
+          bash ./gradlew --no-daemon --stacktrace "${tasks[@]}"
+
+      - name: Check release contents, signing, and tag version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
+            apk="bridge/build/outputs/apk/release/bridge-release.apk"
+          else
+            apk="bridge/build/outputs/apk/debug/bridge-debug.apk"
+          fi
+          APK_PATH="$apk" python3 tests/test_apk_distribution.py
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c 4 "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > build/apk-badging.txt
           version=$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" build/apk-badging.txt)
           test -n "$version"
+          if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
+            if grep -q "^application-debuggable" build/apk-badging.txt; then
+              echo "::error::Release APK must not be debuggable"
+              exit 1
+            fi
+          fi
           if [[ -n "$RELEASE_TAG" ]]; then
             if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || [[ "${RELEASE_TAG#v}" != "$version" ]]; then
               echo "::error::Release tag must be v$version (the APK versionName)"
@@ -90,11 +129,21 @@ jobs:
             fi
           fi
 
+      - name: Remove temporary signing keystore
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/bridge-release.jks"
+
       - name: Collect CI artifacts
         shell: bash
         run: |
+          set -euo pipefail
           mkdir -p artifacts/ci
-          cp bridge/build/outputs/apk/debug/bridge-debug.apk artifacts/ci/PicoFacialBridge-debug.apk
+          if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
+            cp bridge/build/outputs/apk/release/bridge-release.apk artifacts/ci/PicoFacialBridge-release.apk
+          else
+            cp bridge/build/outputs/apk/debug/bridge-debug.apk artifacts/ci/PicoFacialBridge-debug.apk
+          fi
           cp bridge/build/outputs/apk/androidTest/debug/bridge-debug-androidTest.apk artifacts/ci/PicoFacialBridge-debug-androidTest.apk
           cp LICENSE THIRD_PARTY_NOTICES.md artifacts/ci/
 
@@ -110,7 +159,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: android-lint
-          path: bridge/build/reports/lint-results-debug.*
+          path: bridge/build/reports/lint-results-*.*
           if-no-files-found: ignore
           retention-days: 14
 
@@ -163,8 +212,8 @@ jobs:
           done
 
           mkdir -p artifacts/release
-          cp artifacts/ci/PicoFacialBridge-debug.apk \
-            "artifacts/release/PicoFacialBridge-${RELEASE_TAG}-arm64-v8a-debug.apk"
+          cp artifacts/ci/PicoFacialBridge-release.apk \
+            "artifacts/release/PicoFacialBridge-${RELEASE_TAG}-arm64-v8a-release.apk"
           cp artifacts/ci/LICENSE artifacts/ci/THIRD_PARTY_NOTICES.md artifacts/release/
           (cd artifacts/release && sha256sum ./*.apk LICENSE THIRD_PARTY_NOTICES.md > SHA256SUMS.txt)
           assets=(artifacts/release/*.apk artifacts/release/SHA256SUMS.txt

@@ -1,4 +1,11 @@
 plugins { id 'com.android.application' }
+
+def releaseKeystorePath = (findProperty('BRIDGE_KEYSTORE_FILE') ?: System.getenv('BRIDGE_KEYSTORE_FILE'))?.toString()?.trim()
+def releaseKeystorePassword = (findProperty('BRIDGE_KEYSTORE_PASSWORD') ?: System.getenv('BRIDGE_KEYSTORE_PASSWORD'))?.toString()
+def releaseKeyAlias = ((findProperty('BRIDGE_KEY_ALIAS') ?: System.getenv('BRIDGE_KEY_ALIAS'))?.toString()?.trim()) ?: 'bridge'
+def releaseKeyPassword = (findProperty('BRIDGE_KEY_PASSWORD') ?: System.getenv('BRIDGE_KEY_PASSWORD'))?.toString() ?: releaseKeystorePassword
+def hasReleaseSigning = releaseKeystorePath && releaseKeystorePassword && file(releaseKeystorePath).isFile()
+
 android {
     namespace 'dev.pico.facialprobe'
     compileSdk 35
@@ -12,6 +19,25 @@ android {
         versionName '0.8.0'
         testInstrumentationRunner 'dev.pico.facialprobe.BridgeUiTest'
         ndk { abiFilters 'arm64-v8a' }
+    }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseKeystorePath)
+                storePassword releaseKeystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            debuggable false
+            minifyEnabled false
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
     }
     sourceSets { main.java.srcDirs += '../shared/src/main/java' }
     externalNativeBuild { cmake { path '../shared/src/main/cpp/CMakeLists.txt'; version '3.22.1' } }

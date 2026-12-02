@@ -10,14 +10,16 @@ English | [简体中文](CHANGELOG_zh.md)
 - **Actionable onboarding, permission recovery, and status feedback**: Added a direct **Open app settings** button when Android stops showing permission prompts, immediate error feedback if no active LAN is available on Start, clearer guidance when a PC client connects without sending `PXR_SUB` (such as legacy `PicoFacialDataModule`), and distinct states for standby, local pause, send recovery, and standalone gaze waiting. Foreground notifications now follow the same resolved service phase as the dashboard and refresh immediately on language switches.
 - **Warm-dark UI and icon refresh**: Updated both Bridge and Probe layouts, cards, and adaptive launcher icons to a warm-dark theme.
 
+- **Signed release builds**: Official GitHub Releases now ship a non-debuggable `release` APK (`PicoFacialBridge-v0.8.0-arm64-v8a-release.apk`) signed with a persistent release keystore, allowing future releases to upgrade in place without losing preferences.
+
 ### Design Rationale
 - Explicit IPv4 `0.0.0.0` binding avoids `UnsupportedAddressTypeException` on Android 10's IPv6-default NIO wildcard, and per-route `(interface, IPv4, networkHandle)` ownership prevents cross-LAN interference when two networks share overlapping private subnets.
 - Separating control and data send-failure windows lets transient route blips recover on retry before evicting a peer, while keeping a short duplicate-safe rediscovery window lets PC clients reconnect cleanly after an unclean restart without `STOP`.
 
 ### Notes & Caveats
 - Wire protocols (`BridgeSplit`, `PXR_SUB`, and standalone native gaze) and the rootless boundary are unchanged; existing `UnifiedPicoModule` and direct-gaze clients remain compatible.
-- Verified with all 12 host Java test suites (including IPv6-default binding, route isolation, and multicast recovery), Python contract and inspector checks, bilingual resource checks, Gradle build/lint, and on a PICO 4 Pro (Android 10) via `BridgeUiTest` (64 checks) plus live LAN multicast/unicast/restart/gaze/STOP tests.
-- CI release APKs use an ephemeral debug signature; if Android rejects an in-place upgrade due to a signature mismatch, uninstall the previous build before installing the new APK.
+- Verified with all 12 host Java test suites (including IPv6-default binding, route isolation, and multicast recovery), Python contract and inspector checks, bilingual resource checks, Gradle release/debug build & lint, and on a PICO 4 Pro (Android 10) via `BridgeUiTest` (64 checks) plus live LAN multicast/unicast/restart/gaze/STOP tests.
+- When upgrading from an older `v0.7.x` debug-signed build to this release-signed APK, uninstall the previous version once before installing `v0.8.0`. Subsequent releases share the same persistent signing key and can upgrade in place.
 
 ## [0.7.1] - 2026-11-29
 

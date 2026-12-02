@@ -1,6 +1,7 @@
 """Check the built bridge APK without a device or third-party Python packages.
 
-Set APK_PATH to inspect a different variant; the default is the debug-signed APK.
+Set APK_PATH to inspect a specific variant; defaults to the release APK if present,
+otherwise falls back to the debug APK.
 """
 
 import os
@@ -10,9 +11,9 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-APK = Path(os.environ.get(
-    "APK_PATH", ROOT / "bridge/build/outputs/apk/debug/bridge-debug.apk"
-))
+RELEASE_APK = ROOT / "bridge/build/outputs/apk/release/bridge-release.apk"
+DEBUG_APK = ROOT / "bridge/build/outputs/apk/debug/bridge-debug.apk"
+APK = Path(os.environ.get("APK_PATH", RELEASE_APK if RELEASE_APK.is_file() else DEBUG_APK))
 
 
 class ApkDistributionTest(unittest.TestCase):
@@ -47,12 +48,15 @@ class ApkDistributionTest(unittest.TestCase):
 
 
 class WorkflowDistributionTest(unittest.TestCase):
-    def test_sideload_releases_need_no_user_supplied_secrets(self):
+    def test_release_workflow_builds_and_verifies_signed_non_debuggable_apk(self):
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
-        self.assertFalse(
-            "secrets." in workflow,
-            "Sideload releases must build without user-supplied signing Secrets",
-        )
+        self.assertIn(":bridge:assembleRelease", workflow)
+        self.assertIn(":bridge:lintRelease", workflow)
+        self.assertIn("BRIDGE_KEYSTORE_BASE64", workflow)
+        self.assertIn("BRIDGE_KEYSTORE_PASSWORD", workflow)
+        self.assertIn("application-debuggable", workflow)
+        self.assertIn("PicoFacialBridge-${RELEASE_TAG}-arm64-v8a-release.apk", workflow)
+        self.assertIn('rm -f "$RUNNER_TEMP/bridge-release.jks"', workflow)
 
 
 if __name__ == "__main__":

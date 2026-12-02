@@ -66,17 +66,17 @@ flowchart LR
 
 ### 1. 在头显上安装 APK
 
-1. 从 [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases) 下载 `PicoFacialBridge-v<版本>-arm64-v8a-debug.apk`（例如 `PicoFacialBridge-v0.8.0-arm64-v8a-debug.apk`）。Release 页面附带的源码 ZIP 不是安装包。
+1. 从 [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases) 下载 `PicoFacialBridge-v<版本>-arm64-v8a-release.apk`（例如 `PicoFacialBridge-v0.8.0-arm64-v8a-release.apk`）。Release 页面附带的源码 ZIP 不是安装包。
 2. 使用头显内的文件管理器或常用侧载工具安装。如果习惯使用 ADB，开启开发者模式与 USB 调试后连接头显并执行：
 
    ```sh
-   adb install -r PicoFacialBridge-v0.8.0-arm64-v8a-debug.apk
+   adb install -r PicoFacialBridge-v0.8.0-arm64-v8a-release.apk
    ```
 
 3. 在头显的 2D 应用列表中打开 **PicoFacialBridge**。确认系统设置里已开启眼动与面部追踪，点击**启动**，并授予应用请求的两项追踪权限。
 
 > [!NOTE]
-> 发布的 APK 使用自动生成的 debug 签名，不同构建之间的签名可能不同。如果 Android 因签名不一致拒绝覆盖安装，请确认下载来源后先卸载旧版，再安装新版。卸载会重置应用内的偏好设置。
+> 从 `v0.8.0` 起，官方 Release 使用固定持久化密钥进行 Release 签名，后续版本可直接覆盖升级并保留偏好设置。如果你此前安装的是 `v0.7.x` 的 debug 签名版本，本次升级前先卸载旧版一次即可。
 
 ### 2. 在 PC 上安装 UnifiedPicoModule
 
@@ -162,7 +162,7 @@ PicoFacialBridge 本身始终保持免 Root；模块安装与头显端后处理�
 | **提示错误或不支持的布局** | 查看顶部服务卡片给出的处理提示，或打开**诊断 → 服务日志**复制完整报错，并核对头显型号与 PICO OS 版本。 |
 | **休眠或切换网络后中断** | 唤醒头显后 Bridge 会自动重新加入局域网多播。若 PC 端手动配置了固定 `Bridge.IP` 且头显 IP 已变化，请按**眼面捕**页显示的当前 IPv4 更新 `UnifiedPicoModule.json` 中的 `Bridge.IP`（或删除该项以恢复自动发现）并重启 VRCFT。 |
 | **VRCFT 有数据但 Avatar 无反应** | 检查 VRCFT 的 Output 页面、确认 VRChat 已启用 OSC，并核对 Avatar 的面部追踪参数配置。 |
-| **覆盖安装 APK 失败** | 不同构建的 debug 签名可能不一致，请先卸载旧版再安装新版。确认下载的是用户 APK，而不是 `androidTest` 测试 APK。 |
+| **覆盖安装 APK 失败** | 从旧版 `v0.7.x` 的 debug 构建（或本地 debug 构建）切换到官方 Release 时，需先卸载旧版一次。自 `v0.8.0` 起，官方 Release 使用固定签名，后续可直接覆盖升级。确认下载的是正式 APK，而不是 `androidTest` 测试 APK。 |
 
 [提交 Issue](https://github.com/WolalaQAQ/PicoFacialBridge/issues) 时，请附上应用版本、头显型号、PICO OS 版本、VRCFT 与模块版本、复现步骤，以及脱敏后的诊断日志。请勿上传原始面部追踪样本、设备标识或签名密钥。
 
