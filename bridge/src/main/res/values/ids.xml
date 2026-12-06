@@ -37,6 +37,7 @@
     <item name="copy_ip" type="id" />
     <item name="eye_health" type="id" />
     <item name="face_health" type="id" />
+    <item name="enhance_channel_banner" type="id" />
     <item name="gaze_status" type="id" />
     <item name="gaze_rate" type="id" />
     <item name="gaze_packets" type="id" />

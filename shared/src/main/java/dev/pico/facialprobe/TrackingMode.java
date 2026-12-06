@@ -22,26 +22,46 @@ public final class TrackingMode {
     /** Immutable snapshot of what the bridge detected on the device. */
     public static final class Info {
         public final boolean rooted, enhanceModule, gateOn, enhance;
+        public final boolean eyeBlocked, mouthBlocked;
         public final String plugin, label;
-        Info(boolean rooted, boolean enhanceModule, boolean gateOn, boolean enhance, String plugin) {
+        Info(boolean rooted, boolean enhanceModule, boolean gateOn, boolean enhance, String plugin,
+             boolean eyeBlocked, boolean mouthBlocked) {
             this.rooted = rooted; this.enhanceModule = enhanceModule; this.gateOn = gateOn; this.enhance = enhance;
             this.plugin = normalizePlugin(plugin);
+            this.eyeBlocked = eyeBlocked;
+            this.mouthBlocked = mouthBlocked;
             this.label = enhance ? ENHANCE : NORMAL;
         }
         /** True only when the enhancement plugin really computes independent per-eye gaze. */
         public boolean keepPerEyeGaze() { return enhance && DUAL.equals(plugin); }
+        /** Bitmask (1 = eye, 2 = face/mouth) of channels explicitly disabled by PicoET-Enhance. */
+        public int enhanceBlockedMask() { return (eyeBlocked ? 1 : 0) | (mouthBlocked ? 2 : 0); }
+        public int allowedMask(int localSelection) { return localSelection & ~enhanceBlockedMask(); }
+        public boolean anyChannelBlocked() { return eyeBlocked || mouthBlocked; }
         public boolean sameAs(Info other) {
             return other != null && rooted == other.rooted && enhanceModule == other.enhanceModule
-                    && gateOn == other.gateOn && enhance == other.enhance && plugin.equals(other.plugin);
+                    && gateOn == other.gateOn && enhance == other.enhance && plugin.equals(other.plugin)
+                    && eyeBlocked == other.eyeBlocked && mouthBlocked == other.mouthBlocked;
         }
     }
 
-    public static Info normal() { return new Info(false, false, false, false, OFF); }
+    public static Info normal() { return new Info(false, false, false, false, OFF, false, false); }
 
     /** Only root + a published enhancement state + a mounted gate reaches enhance. */
     public static Info detect(boolean rooted, boolean modulePresent, String gate, String plugin) {
+        return detect(rooted, modulePresent, gate, plugin, GATE_ON, GATE_ON);
+    }
+
+    /** Detects enhancement mode plus whether PicoET-Enhance explicitly disabled eye or mouth inference. */
+    public static Info detect(boolean rooted, boolean modulePresent, String gate, String plugin,
+                              String eyeChannel, String mouthChannel) {
         boolean gateOn = modulePresent && GATE_ON.equals(trim(gate));
-        return new Info(rooted, modulePresent, gateOn, rooted && modulePresent && gateOn, plugin);
+        String normalizedPlugin = normalizePlugin(plugin);
+        boolean activePlugin = modulePresent && !OFF.equals(normalizedPlugin);
+        boolean eyeBlocked = activePlugin && GATE_OFF.equals(trim(eyeChannel));
+        boolean mouthBlocked = activePlugin && GATE_OFF.equals(trim(mouthChannel));
+        return new Info(rooted, modulePresent, gateOn, rooted && modulePresent && gateOn, normalizedPlugin,
+                eyeBlocked, mouthBlocked);
     }
 
     /** The control datagram the bridge sends; it also identifies a BridgeSplit peer to the PC. */
@@ -73,7 +93,19 @@ public final class TrackingMode {
         }
         if (!hasMode) enhance = gate && module;
         if (plugin.isEmpty()) plugin = OFF; // an unknown plugin never unlocks per-eye gaze
-        return new Info(rooted, module, gate, enhance, plugin);
+        return new Info(rooted, module, gate, enhance, plugin, false, false);
+    }
+
+    /** Parses the single atomic picoet.enhance.state property ("mode=... gate=... eye=... mouth=..."), or null if absent/invalid. */
+    public static Info detectFromState(boolean rooted, String stateProperty) {
+        String text = trim(stateProperty);
+        if (text.isEmpty()) return null;
+        String plugin = statusValue(text, "mode");
+        String gate = statusValue(text, "gate");
+        if (plugin.isEmpty() && gate.isEmpty()) return null;
+        String eye = statusValue(text, "eye");
+        String mouth = statusValue(text, "mouth");
+        return detect(rooted || true, true, gate, plugin, eye.isEmpty() ? GATE_ON : eye, mouth.isEmpty() ? GATE_ON : mouth);
     }
 
     /** Reads one key out of a "mode=dual gate=on" style status line; empty when absent. */

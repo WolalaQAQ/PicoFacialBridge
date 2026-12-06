@@ -126,6 +126,63 @@ public final class TrackingBufferTest {
                 "An absent plugin never unlocks per-eye gaze");
         check(TrackingMode.statusValue("mode=left gate=on", "mode").equals("left")
                 && TrackingMode.statusValue("mode=left", "gate").isEmpty(), "Status line parser");
+        TrackingMode.Info mouthOff = TrackingMode.detect(true, true, "on", "dual", "on", "off");
+        check(!mouthOff.eyeBlocked && mouthOff.mouthBlocked && mouthOff.enhanceBlockedMask() == 2
+                && mouthOff.allowedMask(3) == 1 && mouthOff.anyChannelBlocked(),
+                "PicoET-Enhance mouth=off blocks only face channel while keeping eye");
+        TrackingMode.Info eyeOff = TrackingMode.detect(true, true, "on", "dual", "off", "on");
+        check(eyeOff.eyeBlocked && !eyeOff.mouthBlocked && eyeOff.enhanceBlockedMask() == 1
+                && eyeOff.allowedMask(3) == 2 && eyeOff.anyChannelBlocked(),
+                "PicoET-Enhance eye=off blocks only eye channel while keeping face");
+        TrackingMode.Info bothOff = TrackingMode.detect(true, true, "on", "dual", "off", "off");
+        check(bothOff.eyeBlocked && bothOff.mouthBlocked && bothOff.enhanceBlockedMask() == 3
+                && bothOff.allowedMask(3) == 0,
+                "PicoET-Enhance eye=off and mouth=off blocks both channels");
+        TrackingMode.Info pluginOff = TrackingMode.detect(true, true, "off", "off", "off", "off");
+        check(!pluginOff.eyeBlocked && !pluginOff.mouthBlocked && pluginOff.enhanceBlockedMask() == 0,
+                "When enhanced plugin is off, eye/mouth block flags never suppress native channels");
+        check(!mouthOff.sameAs(enhance), "Channel-block transitions trigger mode refresh");
+        TrackingMode.Info atomicEyeOff = TrackingMode.detectFromState(false, "mode=dual gate=on eye=off mouth=on");
+        check(atomicEyeOff != null && atomicEyeOff.enhance && atomicEyeOff.eyeBlocked && !atomicEyeOff.mouthBlocked,
+                "Atomic state property parses mode/gate/eye/mouth without tearing");
+        TrackingMode.Info atomicOff = TrackingMode.detectFromState(false, "mode=off gate=off eye=off mouth=off");
+        check(atomicOff != null && !atomicOff.enhance && !atomicOff.eyeBlocked && !atomicOff.mouthBlocked,
+                "Atomic off state never blocks native channels");
+        check(TrackingMode.detectFromState(false, "") == null, "Empty state property falls back to legacy properties");
+
+        // Mouth-only EPI1 v2 (mask=4) where vendor left timestamp (+0) advances without bit 0 set must NOT false-overrun.
+        ByteBuffer groupedRing = ring(384, -1);
+        TrackingBuffer.Cursor groupedCursor = new TrackingBuffer.Cursor(groupedRing, 384, 0);
+        for (int i = 0; i < 6; i++) {
+            int slot = i % 4;
+            int base = 32 + slot * 384;
+            long ts = (i + 1) * 1000L;
+            groupedRing.putLong(base, ts);           // left camera timestamp advances
+            groupedRing.putInt(base + 228, 0x31495045); // EPI1
+            groupedRing.putInt(base + 232, 2);       // version 2
+            groupedRing.putInt(base + 236, 4);       // only mouth updated (bit 2)
+            groupedRing.putLong(base + 240, ts);     // mouth timestamp advances
+            groupedRing.putLong(base + 248, 0L);     // right eye unused
+            groupedRing.putInt(12, slot);
+            java.util.List<byte[]> batch = groupedCursor.read();
+            check(batch.size() == 1, "Mouth-only read #" + i + " yields 1 sample");
+            check(groupedCursor.overruns() == 0, "Mouth-only sequential read #" + i + " must not report false overrun");
+        }
+        // True ring wraparound (5 writes without reading on a 4-slot ring) MUST report overrun.
+        for (int i = 6; i < 11; i++) {
+            int slot = i % 4;
+            int base = 32 + slot * 384;
+            long ts = (i + 1) * 1000L;
+            groupedRing.putLong(base, ts);
+            groupedRing.putInt(base + 228, 0x31495045);
+            groupedRing.putInt(base + 232, 2);
+            groupedRing.putInt(base + 236, 4);
+            groupedRing.putLong(base + 240, ts);
+            groupedRing.putLong(base + 248, 0L);
+            groupedRing.putInt(12, slot);
+        }
+        check(!groupedCursor.read().isEmpty() && groupedCursor.overruns() == 1,
+                "True wraparound on mouth-only ring still increments overrun counter");
         System.out.println("PASS: " + checks + " shared-memory checks");
     }
 }

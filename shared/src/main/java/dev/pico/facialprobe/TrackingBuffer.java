@@ -59,6 +59,8 @@ public final class TrackingBuffer {
         private final int minimum, timestampOffset;
         private final Runnable afterHeader, afterCopy;
         private long lastTimestamp, lastRight, lastMouth, overrunCount;
+        private long lastPublishedLeft, lastPublishedRight, lastPublishedMouth;
+        private boolean hasPublishedGroup;
         public Cursor(ByteBuffer memory, int minimum, int timestampOffset) {
             this(memory,minimum,timestampOffset,null,null);
         }
@@ -102,6 +104,7 @@ public final class TrackingBuffer {
         private List<byte[]> readGrouped(Header h) {
             List<byte[]> retained=new ArrayList<>();
             boolean foundPrevious=false;
+            long newestPublishedLeft=0, newestPublishedRight=0, newestPublishedMouth=0;
             // A held snapshot is not a history boundary. Scan all published slots, oldest first.
             for(int back=h.capacity-2;back>=0;back--) {
                 int slot=(h.index-back+h.capacity)%h.capacity;
@@ -112,7 +115,11 @@ public final class TrackingBuffer {
                 byte[] sample=copy(h,slot,0);
                 if(sample==null) return Collections.emptyList();
                 retained.add(sample);
-                if(left<=lastTimestamp && right<=lastRight && mouth<=lastMouth) foundPrevious=true;
+                newestPublishedLeft=left; newestPublishedRight=right; newestPublishedMouth=mouth;
+                if((hasPublishedGroup && left==lastPublishedLeft && right==lastPublishedRight && mouth==lastPublishedMouth)
+                        || (left<=lastTimestamp && right<=lastRight && mouth<=lastMouth)) {
+                    foundPrevious=true;
+                }
             }
             if(h.data.getInt(12)!=h.index) return Collections.emptyList();
             long left=lastTimestamp, right=lastRight, mouth=lastMouth;
@@ -128,10 +135,19 @@ public final class TrackingBuffer {
                     updates.add(sample);
                 }
             }
-            if(!updates.isEmpty() && (lastTimestamp!=0 || lastRight!=0 || lastMouth!=0) && !foundPrevious) {
+            if(!updates.isEmpty() && hasPublishedGroup && !foundPrevious) {
                 int reserved=(h.index+1)%h.capacity;
-                if(h.data.getLong(h.offset+h.stride*reserved+timestampOffset)!=lastTimestamp ||
-                        sideTimestamp(h,reserved,248)!=lastRight || sideTimestamp(h,reserved,240)!=lastMouth) overrunCount++;
+                long resLeft=h.data.getLong(h.offset+h.stride*reserved+timestampOffset);
+                long resRight=sideTimestamp(h,reserved,248), resMouth=sideTimestamp(h,reserved,240);
+                boolean reservedMatches = (resLeft==lastPublishedLeft && resRight==lastPublishedRight && resMouth==lastPublishedMouth)
+                        || (resLeft==lastTimestamp && resRight==lastRight && resMouth==lastMouth);
+                if(!reservedMatches) overrunCount++;
+            }
+            if(!retained.isEmpty()) {
+                lastPublishedLeft=newestPublishedLeft;
+                lastPublishedRight=newestPublishedRight;
+                lastPublishedMouth=newestPublishedMouth;
+                hasPublishedGroup=true;
             }
             lastTimestamp=left;lastRight=right;lastMouth=mouth;
             return updates;

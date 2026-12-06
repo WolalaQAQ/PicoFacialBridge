@@ -67,11 +67,11 @@ flowchart LR
 
 ### 1. 在头显上安装 APK
 
-1. 从 [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases) 下载 `PicoFacialBridge-v<版本>-arm64-v8a-release.apk`（例如 `PicoFacialBridge-v0.8.0-arm64-v8a-release.apk`）。Release 页面附带的源码 ZIP 不是安装包。
+1. 从 [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases) 下载 `PicoFacialBridge-v<版本>-arm64-v8a-release.apk`（例如 `PicoFacialBridge-v0.8.1-arm64-v8a-release.apk`）。Release 页面附带的源码 ZIP 不是安装包。
 2. 使用头显内的文件管理器或常用侧载工具安装。如果习惯使用 ADB，开启开发者模式与 USB 调试后连接头显并执行：
 
    ```sh
-   adb install -r PicoFacialBridge-v0.8.0-arm64-v8a-release.apk
+   adb install -r PicoFacialBridge-v0.8.1-arm64-v8a-release.apk
    ```
 
 3. 在头显的 2D 应用列表中打开 **PicoFacialBridge**。确认系统设置里已开启眼动与面部追踪，点击**启动**，并授予应用请求的两项追踪权限。
@@ -102,6 +102,8 @@ flowchart LR
 ## 可选增强模式
 
 如果头显安装了可选的 [PicoET-Enhance](https://github.com/WolalaQAQ/PicoET-Enhance) Magisk 模块，PicoFacialBridge 会自动识别为**增强模式**，并向 PC 转发真实瞳孔直径以及逐眼独立表情（包括经由 `X` 包传输的独立右眉心上抬）。
+
+当 `PicoET-Enhance`（`v2.8.3+`）关闭了眼部或嘴部推理时，PicoFacialBridge 会自动检测被关闭的通道，暂停对应通道的转发与共享内存采集（关闭眼部时同步暂停独立原生视线），同时保留你本地保存的开关状态，并在对应卡片、服务顶部横幅和常驻通知中提示原因。
 
 PicoFacialBridge 本身始终保持免 Root；模块安装与头显端后处理参数配置均在 [PicoET-Enhance](https://github.com/WolalaQAQ/PicoET-Enhance) 中管理。
 

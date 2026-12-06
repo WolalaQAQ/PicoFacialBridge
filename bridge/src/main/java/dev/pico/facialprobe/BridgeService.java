@@ -48,6 +48,7 @@ public final class BridgeService extends Service {
     private String lastNotificationText = "";
     private BridgeStatusPolicy.Phase notifPhase = BridgeStatusPolicy.Phase.STARTING;
     private String notifClient = "";
+    private int notifBlockedMask;
     private final Object transmissionLock = new Object();
     private final SharedPreferences.OnSharedPreferenceChangeListener settingsChanged = (preferences, key) -> {
         if (BridgePreferences.EYE.equals(key) || BridgePreferences.FACE.equals(key)) {
@@ -103,6 +104,11 @@ public final class BridgeService extends Service {
                 return localized.getString(R.string.notification_error);
             case PAUSED_LOCAL:
                 return localized.getString(R.string.notification_paused);
+            case PAUSED_ENHANCE_DISABLED:
+                if (notifBlockedMask == 3) return localized.getString(R.string.notification_paused_enhance_both);
+                if ((notifBlockedMask & 1) != 0) return localized.getString(R.string.notification_paused_enhance_eye);
+                if ((notifBlockedMask & 2) != 0) return localized.getString(R.string.notification_paused_enhance_face);
+                return localized.getString(R.string.notification_paused_enhance);
             case PAUSED_NO_COMMON:
                 return localized.getString(R.string.notification_paused_no_common);
             case PAUSED_GAZE_EYE_OFF:
@@ -116,8 +122,12 @@ public final class BridgeService extends Service {
                 return notifClient.isEmpty() ? localized.getString(R.string.notification_active)
                         : localized.getString(R.string.notification_awaiting_sub, notifClient);
             case RUNNING_STREAMING:
-                return notifClient.isEmpty() ? localized.getString(R.string.notification_active)
-                        : localized.getString(R.string.notification_connected, notifClient);
+                if (!notifClient.isEmpty()) {
+                    if (notifBlockedMask == 1) return localized.getString(R.string.notification_connected_enhance_eye, notifClient);
+                    if (notifBlockedMask == 2) return localized.getString(R.string.notification_connected_enhance_face, notifClient);
+                    return localized.getString(R.string.notification_connected, notifClient);
+                }
+                return localized.getString(R.string.notification_active);
             case RUNNING_GAZE_STREAMING:
             case RUNNING_GAZE_ONLY_AVATAR_NO_COMMON:
                 return localized.getString(R.string.notification_gaze);
@@ -145,16 +155,18 @@ public final class BridgeService extends Service {
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (manager != null) manager.notify(1, buildNotification(text));
     }
-    private void scheduleNotification(BridgeStatusPolicy.Phase phase, String client) {
+    private void scheduleNotification(BridgeStatusPolicy.Phase phase, String client, int blockedMask) {
         main.post(() -> {
             notifPhase = phase;
             notifClient = client == null ? "" : client;
+            notifBlockedMask = blockedMask;
             postNotificationOnMain();
         });
     }
     private void launch() {
         cancel.set(false); working = true;
         BridgeState.claimServiceNetwork();
+        BridgeState.claimServiceMode();
         BridgeState.status = R.string.status_starting; BridgeState.detail = R.string.detail_connecting; BridgeState.error = "";
         BridgeState.client = ""; BridgeState.clientMessage = R.string.client_none;
         BridgeState.peerAwaitingSub = false; BridgeState.avatarSendFailing = false;
@@ -163,7 +175,7 @@ public final class BridgeService extends Service {
         BridgeState.gazeRates.reset();
         BridgeState.expressions = ExpressionStatus.empty();
         BridgeState.nativeEye = NativeEyeStatus.empty(); BridgeState.outputs = OutputStatus.empty();
-        scheduleNotification(BridgeStatusPolicy.Phase.STARTING, "");
+        scheduleNotification(BridgeStatusPolicy.Phase.STARTING, "", 0);
         new Thread(() -> {
             boolean failed = false;
             try { runBridge(); }
@@ -177,6 +189,7 @@ public final class BridgeService extends Service {
                 }
             } finally {
                 BridgeState.releaseServiceNetwork();
+                BridgeState.releaseServiceMode();
                 boolean finalFailed = failed;
                 main.post(() -> {
                     working = false;
@@ -363,6 +376,7 @@ public final class BridgeService extends Service {
             BridgeStatusPolicy.SendFailureTracker sendFailures = new BridgeStatusPolicy.SendFailureTracker();
             BridgeStatusPolicy.Phase lastNotifPhase = BridgeStatusPolicy.Phase.STARTING;
             String lastNotifClient = "";
+            int lastNotifBlockedMask = -1;
             final long[] lastAvatarSendErrorLog = {0};
             int lastSelection = transmitMask;
             FramePump pump = new FramePump();
@@ -429,7 +443,20 @@ public final class BridgeService extends Service {
                         nextNetworkRefresh = now + 3000;
                     }
                 }
-                final int localSelection = transmitMask;
+                // Refresh enhancement/channel mode BEFORE computing selections, updating epochs, or sending ACKs
+                // so every negotiation and packet in this iteration uses one consistent immutable snapshot.
+                if (now >= nextModeCheck) {
+                    if (refreshMode()) {
+                        nextAdvert = 0; pump = new FramePump(); BridgeState.rates.reset();
+                        gaze.resetSource(SystemClock.elapsedRealtimeNanos());
+                        lastEyeFresh = lastMorphologyFresh = now;
+                    }
+                    nextModeCheck = now + 1000;
+                }
+                final TrackingMode.Info currentMode = BridgeState.mode;
+                final int rawLocalSelection = transmitMask;
+                final int enhanceBlockedMask = currentMode.enhanceBlockedMask();
+                final int localSelection = rawLocalSelection & ~enhanceBlockedMask;
                 gaze.updateSelection((localSelection & 1) != 0, SystemClock.elapsedRealtimeNanos());
                 // Single selector wait across wildcard and all per-interface channels; never add sleep while tracking is active.
                 List<BridgeTransport.Inbound> inboundPackets = transport.poll(active ? 1 : 10);
@@ -538,8 +565,10 @@ public final class BridgeService extends Service {
                         ? (peer.subscribed() ? selection : localSelection) : 0;
                 final int captureSelection = gaze.captureMask(primaryCaptureSelection);
                 final boolean sendEye = (selection & 1) != 0, sendFace = (selection & 2) != 0;
-                final boolean healthEye = primaryCaptureSelection != 0 ? (primaryCaptureSelection & 1) != 0 : gaze.wanted();
+                final boolean healthEye = (captureSelection & 1) != 0;
                 final boolean captureMorphology = primaryCaptureSelection != 0;
+                final boolean needEyeRing = healthEye;
+                final boolean needFaceRing = captureMorphology;
                 boolean selectionChanged = peer.updateSelection(localSelection, SystemClock.elapsedRealtimeNanos());
                 if (selectionChanged || selection == 0) {
                     // Retire obsolete data failures when effective avatar data transmission is paused or changed.
@@ -570,16 +599,6 @@ public final class BridgeService extends Service {
                     }
                 }
                 boolean sessionWanted = captureSelection != 0;
-                // Publication now follows a verified service restart. A reconnect may beat that
-                // publication, so refresh even while a session is active (or capture is paused).
-                if (now >= nextModeCheck) {
-                    if (refreshMode()) {
-                        nextAdvert = 0; pump = new FramePump(); BridgeState.rates.reset();
-                        gaze.resetSource(SystemClock.elapsedRealtimeNanos());
-                        lastEyeFresh = lastMorphologyFresh = SystemClock.elapsedRealtime();
-                    }
-                    nextModeCheck = SystemClock.elapsedRealtime() + 1000;
-                }
                 if (!sessionWanted && active) { session.close(); active = false; pump = new FramePump(); BridgeState.rates.reset(); }
                 // Avatar eyes need morphology, but a standalone gaze subscriber does not.
                 long lastRequiredFresh = StreamHealth.requiredFreshness(primaryCaptureSelection, gaze.wanted(), lastEyeFresh, lastMorphologyFresh);
@@ -587,10 +606,26 @@ public final class BridgeService extends Service {
                     BridgeState.log("RECONNECT stale or dead tracking session");
                     session.close(); active = false; pump = new FramePump(); nextStart = now + 1000;
                 }
-                if (sessionWanted && !active && now >= nextStart) {
-                    if (refreshMode()) nextAdvert = 0;
+                if (sessionWanted && active) {
                     try {
-                        session.open(); active = true; startError = null;
+                        session.syncMappings(needEyeRing, needFaceRing);
+                    } catch (UnsupportedOperationException e) { throw e; }
+                    catch (Exception e) {
+                        session.close(); active = false; startError = e.toString();
+                        startErrorKind = BridgeStatusPolicy.classify(e);
+                        BridgeState.log("RETRY " + e); nextStart = now + 5000;
+                    }
+                }
+                if (sessionWanted && !active && now >= nextStart) {
+                    if (refreshMode()) {
+                        nextAdvert = 0; pump = new FramePump(); BridgeState.rates.reset();
+                        gaze.resetSource(SystemClock.elapsedRealtimeNanos());
+                        lastEyeFresh = lastMorphologyFresh = SystemClock.elapsedRealtime();
+                        nextModeCheck = lastEyeFresh + 1000;
+                        continue;
+                    }
+                    try {
+                        session.open(needEyeRing, needFaceRing); active = true; startError = null;
                         startErrorKind = BridgeStatusPolicy.ErrorKind.NONE;
                         gaze.resetSource(SystemClock.elapsedRealtimeNanos());
                         lastEyeFresh = lastMorphologyFresh = SystemClock.elapsedRealtime();
@@ -639,7 +674,7 @@ public final class BridgeService extends Service {
                             transport.send(gazeRoute, acknowledgement, gazeEndpoint);
                         }
                         synchronized (transmissionLock) {
-                            if ((transmitMask & 1) != 0 && !cancel.get()) {
+                            if (((transmitMask & ~BridgeState.mode.enhanceBlockedMask()) & 1) != 0 && !cancel.get()) {
                                 byte[] gazePacket = gaze.next(eyes, nano);
                                 if (gazePacket != null) {
                                     transport.send(gazeRoute, gazePacket, gazeEndpoint);
@@ -668,7 +703,8 @@ public final class BridgeService extends Service {
                 final long sendNow = now;
                 pump.accept(eyes, faces, nano, sendEye, sendFace, payload -> {
                     synchronized (transmissionLock) {
-                        if (destination != null && localSelection == transmitMask && !cancel.get()) {
+                        if (destination != null && rawLocalSelection == transmitMask
+                                && enhanceBlockedMask == BridgeState.mode.enhanceBlockedMask() && !cancel.get()) {
                             try {
                                 activeTransport.send(activePeerRoute, payload, destination);
                                 outputs.sent(payload, false);
@@ -729,15 +765,18 @@ public final class BridgeService extends Service {
                 BridgeState.peerAwaitingSub = peerAwaitingSubLong;
                 BridgeState.avatarSendFailing = avatarSendFailing;
                 BridgeState.error = startError != null && sessionWanted ? startError : "";
-                BridgeStatusPolicy.Phase phase = BridgeStatusPolicy.resolve(localSelection, peer.connected(), peer.subscribed(),
+                BridgeStatusPolicy.Phase phase = BridgeStatusPolicy.resolve(rawLocalSelection, enhanceBlockedMask,
+                        peer.requestedMask(), peer.connected(), peer.subscribed(),
                         peerAwaitingSubLong, avatarDisconnected, avatarSendFailing,
                         gaze.connected(), gaze.wanted(), gazeDelivering, selection, captureSelection, live,
                         sessionWanted ? startErrorKind : BridgeStatusPolicy.ErrorKind.NONE);
                 applyPhase(phase);
-                if (phase != lastNotifPhase || !BridgeState.client.equals(lastNotifClient)) {
+                if (phase != lastNotifPhase || !BridgeState.client.equals(lastNotifClient)
+                        || enhanceBlockedMask != lastNotifBlockedMask) {
                     lastNotifPhase = phase;
                     lastNotifClient = BridgeState.client;
-                    scheduleNotification(phase, BridgeState.client);
+                    lastNotifBlockedMask = enhanceBlockedMask;
+                    scheduleNotification(phase, BridgeState.client, enhanceBlockedMask);
                 }
                 if (now >= nextLog) {
                     double[] hz = BridgeState.rates.hz(SystemClock.elapsedRealtimeNanos());
@@ -777,6 +816,14 @@ public final class BridgeService extends Service {
             case PAUSED_LOCAL:
                 BridgeState.status = R.string.status_paused;
                 BridgeState.detail = R.string.detail_paused;
+                break;
+            case PAUSED_ENHANCE_DISABLED:
+                BridgeState.status = R.string.status_paused;
+                TrackingMode.Info blockedMode = BridgeState.mode;
+                BridgeState.detail = (blockedMode.eyeBlocked && blockedMode.mouthBlocked)
+                        ? R.string.detail_paused_enhance_both
+                        : blockedMode.eyeBlocked ? R.string.detail_paused_enhance_eye
+                        : R.string.detail_paused_enhance_face;
                 break;
             case PAUSED_NO_COMMON:
                 BridgeState.status = R.string.status_paused;
@@ -848,9 +895,9 @@ public final class BridgeService extends Service {
      */
     private boolean refreshMode() {
         TrackingMode.Info detected = EnhanceDetector.detect();
-        if (!detected.sameAs(BridgeState.mode)) {
-            BridgeState.mode = detected;
-            BridgeState.log("MODE " + TrackingMode.advertise(detected) + " keepPerEyeGaze=" + detected.keepPerEyeGaze());
+        if (BridgeState.publishServiceMode(detected)) {
+            BridgeState.log("MODE " + TrackingMode.advertise(detected) + " keepPerEyeGaze=" + detected.keepPerEyeGaze()
+                    + " eyeBlocked=" + detected.eyeBlocked + " mouthBlocked=" + detected.mouthBlocked);
             return true;
         }
         return false;

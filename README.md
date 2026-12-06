@@ -67,11 +67,11 @@ Verified on **PICO 4 Pro** running **PICO OS 5.13.7** (Android 10 / API 29, `arm
 
 ### 1. Install the APK on your headset
 
-1. Download `PicoFacialBridge-v<version>-arm64-v8a-release.apk` (for example `PicoFacialBridge-v0.8.0-arm64-v8a-release.apk`) from [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases). Do not download the GitHub source ZIP.
+1. Download `PicoFacialBridge-v<version>-arm64-v8a-release.apk` (for example `PicoFacialBridge-v0.8.1-arm64-v8a-release.apk`) from [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases). Do not download the GitHub source ZIP.
 2. Sideload the APK with your usual headset file manager or installer. If you prefer ADB, enable Developer Mode and USB Debugging, connect the headset, and run:
 
    ```sh
-   adb install -r PicoFacialBridge-v0.8.0-arm64-v8a-release.apk
+   adb install -r PicoFacialBridge-v0.8.1-arm64-v8a-release.apk
    ```
 
 3. Open **PicoFacialBridge** from the headset's 2D app library. Ensure eye and face tracking are enabled in PICO system settings, tap **Start**, and grant both tracking permissions when prompted.
@@ -102,6 +102,8 @@ Verified on **PICO 4 Pro** running **PICO OS 5.13.7** (Android 10 / API 29, `arm
 ## Optional Enhanced Mode
 
 If your headset has the optional [PicoET-Enhance](https://github.com/WolalaQAQ/PicoET-Enhance) Magisk module installed, PicoFacialBridge automatically detects **Enhanced mode** and forwards real pupil diameter alongside independent per-eye expressions (including separate right inner-brow tracking via `X` packets).
+
+When `PicoET-Enhance` (`v2.8.3+`) disables eye or mouth expression inference, PicoFacialBridge automatically detects the disabled channel(s), pauses forwarding and shared-memory capture for those channels (including standalone native gaze when eye inference is off), preserves your saved Bridge switches, and explains the paused state in the channel cards, service banner, and foreground notification.
 
 PicoFacialBridge itself remains completely rootless. Post-processing settings and module installation live in [PicoET-Enhance](https://github.com/WolalaQAQ/PicoET-Enhance).
 

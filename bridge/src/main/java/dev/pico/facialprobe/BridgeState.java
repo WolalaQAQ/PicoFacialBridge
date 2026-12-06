@@ -10,6 +10,8 @@ final class BridgeState {
     static volatile BridgeNetwork.Snapshot network = BridgeNetwork.Snapshot.EMPTY;
     static final AtomicLong networkGeneration = new AtomicLong();
     private static boolean serviceOwnsNetwork;
+    static final AtomicLong modeGeneration = new AtomicLong();
+    private static boolean serviceOwnsMode;
     static volatile boolean eye, face, udp, peerAwaitingSub, avatarSendFailing;
     static volatile TrackingMode.Info mode = TrackingMode.normal();
     static volatile long packets, eyeFrames, faceFrames;
@@ -43,6 +45,33 @@ final class BridgeState {
     static synchronized boolean publishIdleNetwork(long expectedGeneration, BridgeNetwork.Snapshot snap) {
         if (serviceOwnsNetwork || udp || networkGeneration.get() != expectedGeneration) return false;
         network = snap == null ? BridgeNetwork.Snapshot.EMPTY : snap;
+        return true;
+    }
+
+    static synchronized void claimServiceMode() {
+        serviceOwnsMode = true;
+        modeGeneration.incrementAndGet();
+    }
+
+    static synchronized void releaseServiceMode() {
+        serviceOwnsMode = false;
+        modeGeneration.incrementAndGet();
+    }
+
+    static synchronized boolean publishServiceMode(TrackingMode.Info detected) {
+        serviceOwnsMode = true;
+        modeGeneration.incrementAndGet();
+        TrackingMode.Info next = detected == null ? TrackingMode.normal() : detected;
+        if (next.sameAs(mode)) return false;
+        mode = next;
+        return true;
+    }
+
+    static synchronized boolean publishIdleMode(long expectedGeneration, TrackingMode.Info detected) {
+        if (serviceOwnsMode || udp || modeGeneration.get() != expectedGeneration) return false;
+        TrackingMode.Info next = detected == null ? TrackingMode.normal() : detected;
+        if (next.sameAs(mode)) return false;
+        mode = next;
         return true;
     }
 

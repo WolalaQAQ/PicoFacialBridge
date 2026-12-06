@@ -38,12 +38,16 @@ public final class BridgeActivity extends Activity {
             "com.picovr.permission.FACE_TRACKING"
     };
     private static final long IDLE_IP_REFRESH_MS = 3000L;
+    private static final long IDLE_MODE_REFRESH_MS = 1500L;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AtomicBoolean ipProbeRunning = new AtomicBoolean(false);
+    private final AtomicBoolean modeProbeRunning = new AtomicBoolean(false);
     private final View[] pages = new View[3];
     private final Button[] tabs = new Button[3];
     private BridgeUi ui;
     private TextView status, serviceHint, modeBadge, logs, eyeRate, faceRate, eyeHealth, faceHealth;
+    private TextView enhanceBanner, eyeHint, faceHint;
+    private Switch eyeSwitch, faceSwitch;
     private View statusDot;
     private TextView avatarClient, avatarPackets, headsetIp, modeText, address, frames, overruns, diagnosticError;
     private TextView gazeState, gazeRate, gazePackets, gazeClient, gazeId, gazeEpoch, gazeLease;
@@ -54,8 +58,8 @@ public final class BridgeActivity extends Activity {
     private String pending = BridgeService.START;
     private int selectedTab, lastDotColor = Integer.MIN_VALUE, lastModeTone = Integer.MIN_VALUE;
     private Boolean lastServiceActive;
-    private boolean showingLogs, permissionBlocked;
-    private long lastIpProbeMs;
+    private boolean showingLogs, permissionBlocked, syncingSwitches;
+    private long lastIpProbeMs, lastModeProbeMs;
     private final Runnable refresh = new Runnable() { public void run() { render(); main.postDelayed(this, 500); } };
 
     @Override public void onCreate(Bundle saved) {
@@ -185,6 +189,15 @@ public final class BridgeActivity extends Activity {
     }
     private void buildAvatar(LinearLayout parent) {
         intro(parent, R.string.ui_avatar_title, R.string.ui_avatar_hint);
+        enhanceBanner = ui.text(parent, "", 14, AMBER);
+        enhanceBanner.setId(R.id.enhance_channel_banner);
+        enhanceBanner.setTypeface(MEDIUM);
+        enhanceBanner.setPadding(ui.dp(18), ui.dp(14), ui.dp(18), ui.dp(14));
+        enhanceBanner.setBackground(ui.shape(0x22E8A849, AMBER, 16));
+        LinearLayout.LayoutParams bannerParams = new LinearLayout.LayoutParams(-1, -2);
+        bannerParams.bottomMargin = ui.dp(14);
+        enhanceBanner.setLayoutParams(bannerParams);
+        enhanceBanner.setVisibility(View.GONE);
         boolean columns = getResources().getConfiguration().screenWidthDp >= 720;
         LinearLayout channels = columns ? ui.row() : ui.column(); parent.addView(channels);
         LinearLayout eye = trackingCard(channels, true), face = trackingCard(channels, false);
@@ -208,10 +221,11 @@ public final class BridgeActivity extends Activity {
         rate.setId(eye ? R.id.eye_rate : R.id.face_rate);
         ui.gap(card, 6); TextView health = ui.text(card, "", 14, MUTED);
         health.setId(eye ? R.id.eye_health : R.id.face_health);
-        ui.gap(card, 16); addSwitch(card, eye ? R.id.switch_eye : R.id.switch_face,
+        ui.gap(card, 16); Switch toggle = addSwitch(card, eye ? R.id.switch_eye : R.id.switch_face,
                 eye ? R.string.transmit_eye : R.string.transmit_face, eye ? BridgePreferences.EYE : BridgePreferences.FACE);
-        ui.gap(card, 8); ui.text(card, s(eye ? R.string.ui_eye_hint : R.string.ui_face_hint), 13, FAINT);
-        if (eye) { eyeRate = rate; eyeHealth = health; } else { faceRate = rate; faceHealth = health; }
+        ui.gap(card, 8); TextView hint = ui.text(card, s(eye ? R.string.ui_eye_hint : R.string.ui_face_hint), 13, FAINT);
+        if (eye) { eyeRate = rate; eyeHealth = health; eyeSwitch = toggle; eyeHint = hint; }
+        else { faceRate = rate; faceHealth = health; faceSwitch = toggle; faceHint = hint; }
         return card;
     }
     private void buildGaze(LinearLayout parent) {
@@ -274,8 +288,9 @@ public final class BridgeActivity extends Activity {
     private void setLanguage(String language) {
         prefs.edit().putString(BridgePreferences.LANGUAGE, language).apply(); buildUi();
     }
-    private void addSwitch(LinearLayout parent, int id, int label, String key) {
+    private Switch addSwitch(LinearLayout parent, int id, int label, String key) {
         Switch toggle = new Switch(this); toggle.setId(id); toggle.setText(s(label));
+        toggle.setSaveEnabled(false); // Derived from BridgePreferences + PicoET-Enhance mode; never overwrite prefs on view restore.
         toggle.setTextSize(17); toggle.setTextColor(TEXT); toggle.setTypeface(MEDIUM); toggle.setMinHeight(ui.dp(48));
         ColorStateList tint = new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
                 new int[]{ACCENT, MUTED});
@@ -283,7 +298,12 @@ public final class BridgeActivity extends Activity {
         toggle.setTrackTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
                 new int[]{0xff7a4a3a, RAISED_STROKE}));
         toggle.setChecked(prefs.getBoolean(key, true)); parent.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
-        toggle.setOnCheckedChangeListener((view, checked) -> { prefs.edit().putBoolean(key, checked).apply(); render(); });
+        toggle.setOnCheckedChangeListener((view, checked) -> {
+            if (syncingSwitches) return;
+            prefs.edit().putBoolean(key, checked).apply();
+            render();
+        });
+        return toggle;
     }
     private void copySingleIp(String ip) {
         getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("PicoFacialBridge IP", ip));
@@ -374,9 +394,28 @@ public final class BridgeActivity extends Activity {
             }
         }, "BridgeIpProbe").start();
     }
-    private void renderChannelHealth(TextView view, boolean localEnabled, boolean unsubscribed,
-                                     int unsubscribedLabel, boolean sensorLive,
+    private void refreshModeAsync(long nowMs, boolean force) {
+        if (BridgeState.udp) return;
+        if (!force && nowMs - lastModeProbeMs < IDLE_MODE_REFRESH_MS) return;
+        if (!modeProbeRunning.compareAndSet(false, true)) return;
+        lastModeProbeMs = nowMs;
+        final long generation = BridgeState.modeGeneration.get();
+        new Thread(() -> {
+            try {
+                TrackingMode.Info detected = EnhanceDetector.detect();
+                if (BridgeState.publishIdleMode(generation, detected)) main.post(this::render);
+            } catch (Exception ignored) {
+            } finally {
+                modeProbeRunning.set(false);
+            }
+        }, "BridgeModeProbe").start();
+    }
+    private void renderChannelHealth(TextView view, boolean enhanceBlocked, boolean localEnabled,
+                                     boolean unsubscribed, int unsubscribedLabel, boolean sensorLive,
                                      boolean peerConnected, boolean peerSubscribed) {
+        if (enhanceBlocked) {
+            view.setText(s(R.string.channel_enhance_disabled)); view.setTextColor(AMBER); return;
+        }
         if (!localEnabled) {
             view.setText(s(R.string.disabled)); view.setTextColor(MUTED); return;
         }
@@ -410,8 +449,39 @@ public final class BridgeActivity extends Activity {
         if (status == null) return;
         long nowNanos = SystemClock.elapsedRealtimeNanos(), nowMs = SystemClock.elapsedRealtime();
         refreshLocalIpAsync(nowMs, false);
-        int mask = BridgePreferences.selection(prefs);
-        boolean sendEye = (mask & 1) != 0, sendFace = (mask & 2) != 0;
+        refreshModeAsync(nowMs, false);
+        TrackingMode.Info mode = BridgeState.mode;
+        int rawMask = BridgePreferences.selection(prefs);
+        boolean rawEye = (rawMask & 1) != 0, rawFace = (rawMask & 2) != 0;
+        boolean eyeBlocked = mode.eyeBlocked, faceBlocked = mode.mouthBlocked;
+        boolean sendEye = rawEye && !eyeBlocked, sendFace = rawFace && !faceBlocked;
+        if (eyeBlocked && faceBlocked) {
+            enhanceBanner.setText(s(R.string.enhance_banner_both));
+            enhanceBanner.setVisibility(View.VISIBLE);
+        } else if (eyeBlocked) {
+            enhanceBanner.setText(s(R.string.enhance_banner_eye));
+            enhanceBanner.setVisibility(View.VISIBLE);
+        } else if (faceBlocked) {
+            enhanceBanner.setText(s(R.string.enhance_banner_face));
+            enhanceBanner.setVisibility(View.VISIBLE);
+        } else {
+            enhanceBanner.setVisibility(View.GONE);
+        }
+        syncingSwitches = true;
+        try {
+            eyeSwitch.setEnabled(!eyeBlocked);
+            eyeSwitch.setAlpha(eyeBlocked ? 0.52f : 1f);
+            eyeSwitch.setChecked(!eyeBlocked && rawEye);
+            faceSwitch.setEnabled(!faceBlocked);
+            faceSwitch.setAlpha(faceBlocked ? 0.52f : 1f);
+            faceSwitch.setChecked(!faceBlocked && rawFace);
+        } finally {
+            syncingSwitches = false;
+        }
+        eyeHint.setText(s(eyeBlocked ? R.string.ui_eye_enhance_blocked_hint : R.string.ui_eye_hint));
+        eyeHint.setTextColor(eyeBlocked ? AMBER : FAINT);
+        faceHint.setText(s(faceBlocked ? R.string.ui_face_enhance_blocked_hint : R.string.ui_face_hint));
+        faceHint.setTextColor(faceBlocked ? AMBER : FAINT);
         OutputStatus out = BridgeState.outputs;
         boolean peerConnected = BridgeState.udp && !BridgeState.client.isEmpty();
         boolean peerSubscribed = peerConnected && out.subscribed;
@@ -420,9 +490,9 @@ public final class BridgeActivity extends Activity {
         double[] hz = BridgeState.rates.hz(nowNanos);
         eyeRate.setText(s(R.string.ui_value_hz, sendEye && !eyeUnsubscribed && BridgeState.udp ? hz[0] : 0d));
         faceRate.setText(s(R.string.ui_value_hz, sendFace && !faceUnsubscribed && BridgeState.udp ? hz[1] : 0d));
-        renderChannelHealth(eyeHealth, sendEye, eyeUnsubscribed, R.string.peer_unsubscribed_eye,
+        renderChannelHealth(eyeHealth, eyeBlocked, sendEye, eyeUnsubscribed, R.string.peer_unsubscribed_eye,
                 BridgeState.eye, peerConnected, peerSubscribed);
-        renderChannelHealth(faceHealth, sendFace, faceUnsubscribed, R.string.peer_unsubscribed_face,
+        renderChannelHealth(faceHealth, faceBlocked, sendFace, faceUnsubscribed, R.string.peer_unsubscribed_face,
                 BridgeState.face, peerConnected, peerSubscribed);
         status.setText(s(BridgeState.status)); serviceHint.setText(s(BridgeState.detail));
         int dotColor = BridgeState.status == R.string.status_running ? SAGE :
@@ -448,18 +518,22 @@ public final class BridgeActivity extends Activity {
         boolean canCopyIp = !net.isEmpty();
         copyIpButton.setEnabled(canCopyIp);
         copyIpButton.setAlpha(canCopyIp ? 1f : 0.42f);
-        TrackingMode.Info mode = BridgeState.mode;
-        modeBadge.setText(s(mode.enhance ? R.string.ui_mode_enhanced : R.string.ui_mode_normal));
-        int modeTone = mode.enhance ? ACCENT : 0;
+        String blockedSummary = (eyeBlocked && faceBlocked) ? s(R.string.mode_enhance_blocked_both)
+                : eyeBlocked ? s(R.string.mode_enhance_blocked_eye)
+                : faceBlocked ? s(R.string.mode_enhance_blocked_face) : "";
+        String badgeLabel = s(mode.enhance ? R.string.ui_mode_enhanced : R.string.ui_mode_normal);
+        modeBadge.setText(blockedSummary.isEmpty() ? badgeLabel : badgeLabel + " · " + blockedSummary);
+        int modeTone = !blockedSummary.isEmpty() ? AMBER : mode.enhance ? ACCENT : 0;
         if (modeTone != lastModeTone) { ui.pill(modeBadge, modeTone); lastModeTone = modeTone; }
-        modeText.setText(s(R.string.mode_line, mode.enhance ? s(R.string.mode_enhance, mode.plugin) : s(R.string.mode_normal)));
+        String modeSummary = mode.enhance ? s(R.string.mode_enhance, mode.plugin) : s(R.string.mode_normal);
+        modeText.setText(s(R.string.mode_line, blockedSummary.isEmpty() ? modeSummary : modeSummary + " · " + blockedSummary));
         address.setText(BridgeState.udp ? (BridgeState.address.isEmpty() ? s(R.string.ui_no_lan) : BridgeState.address)
                 : s(R.string.status_stopped));
         frames.setText(s(R.string.ui_value_frames, BridgeState.eyeFrames, BridgeState.faceFrames));
         overruns.setText(s(R.string.ui_value_count, BridgeState.ringOverruns));
         diagnosticError.setText(BridgeState.error.isEmpty() ? s(R.string.ui_no_error) : BridgeState.error);
         diagnosticError.setTextColor(BridgeState.error.isEmpty() ? MUTED : RED);
-        renderGaze(sendEye, nowMs, nowNanos);
+        renderGaze(sendEye, eyeBlocked, nowMs, nowNanos);
         logButton.setText(s(showingLogs ? R.string.hide_logs : R.string.show_logs));
         logs.setVisibility(showingLogs ? View.VISIBLE : View.GONE);
         if (showingLogs && selectedTab == 2) {
@@ -467,7 +541,7 @@ public final class BridgeActivity extends Activity {
             if (!value.contentEquals(logs.getText())) logs.setText(value);
         }
     }
-    private void renderGaze(boolean eyeEnabled, long nowMs, long nowNanos) {
+    private void renderGaze(boolean eyeEnabled, boolean eyeBlocked, long nowMs, long nowNanos) {
         GazeStatus snapshot = BridgeState.gaze;
         GazeStatus.Link link = snapshot.connection(nowMs);
         int linkLabel;
@@ -493,8 +567,9 @@ public final class BridgeActivity extends Activity {
                 data == GazeStatus.Data.INVALID || data == GazeStatus.Data.STALE ? AMBER : MUTED);
         long age = snapshot.sourceAgeNanos(nowNanos);
         gazeAge.setText(age < 0 ? "—" : s(R.string.ui_value_ms, age / 1_000_000d));
-        gazeEyeState.setText(s(eyeEnabled ? R.string.ui_enabled : R.string.ui_disabled));
-        gazeEyeState.setTextColor(eyeEnabled ? SAGE : MUTED);
+        gazeEyeState.setText(s(eyeBlocked ? R.string.ui_enhance_blocked_short
+                : eyeEnabled ? R.string.ui_enabled : R.string.ui_disabled));
+        gazeEyeState.setTextColor(eyeBlocked ? AMBER : eyeEnabled ? SAGE : MUTED);
         gazeError.setText(snapshot.error.isEmpty() ? s(R.string.ui_no_error) : snapshot.error);
         gazeError.setTextColor(snapshot.error.isEmpty() ? MUTED : RED);
     }
@@ -515,6 +590,7 @@ public final class BridgeActivity extends Activity {
             }
         }
         refreshLocalIpAsync(SystemClock.elapsedRealtime(), true);
+        refreshModeAsync(SystemClock.elapsedRealtime(), true);
         main.post(refresh);
     }
     @Override public void onPause() { main.removeCallbacks(refresh); super.onPause(); }

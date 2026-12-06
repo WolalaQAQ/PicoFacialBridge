@@ -17,9 +17,12 @@ final class TrackingSession implements AutoCloseable {
     private IBinder binder;
     private boolean started;
     private Mapping eye, face;
+    private long closedOverruns;
     TrackingSession(Consumer<String> log) { this.log = log; }
 
-    void open() throws Exception {
+    void open() throws Exception { open(true, true); }
+
+    void open(boolean needEye, boolean needFace) throws Exception {
         binder = NativeBindings.lookupService();
         if (binder == null) binder = (IBinder) Class.forName("android.os.ServiceManager")
                 .getDeclaredMethod("checkService", String.class).invoke(null, "pxreyetrackingservice");
@@ -28,8 +31,24 @@ final class TrackingSession implements AutoCloseable {
         log.accept("START transport=" + status[0] + " binder=" + status[1] + " service=" + status[2]);
         if (status[0] != 0 || status[1] != 0 || status[2] != 0) throw new IOException("StartAlgorithm failed; wake/wear headset and retry");
         started = true;
-        try { eye = map(2, 200); face = map(3, 384); }
+        closedOverruns = 0;
+        try { syncMappings(needEye, needFace); }
         catch (Exception e) { close(); throw e; }
+    }
+
+    /** Maps only the shared-memory rings required by the current capture selection, releasing unneeded ones. */
+    void syncMappings(boolean needEye, boolean needFace) throws Exception {
+        if (!started) return;
+        if (!needEye && eye != null) {
+            closedOverruns += eye.cursor.overruns();
+            eye.close(log); eye = null;
+        }
+        if (!needFace && face != null) {
+            closedOverruns += face.cursor.overruns();
+            face.close(log); face = null;
+        }
+        if (needEye && eye == null) eye = map(2, 200);
+        if (needFace && face == null) face = map(3, 384);
     }
 
     byte[] eye() { return eye == null ? null : TrackingBuffer.latest(eye.memory, 200, 168); }
@@ -37,7 +56,7 @@ final class TrackingSession implements AutoCloseable {
     boolean isAlive() { return binder != null && binder.isBinderAlive(); }
     List<byte[]> readEyes() { return eye==null?Collections.emptyList():eye.cursor.read(); }
     List<byte[]> readFaces() { return face==null?Collections.emptyList():face.cursor.read(); }
-    long overruns(){return (eye==null?0:eye.cursor.overruns())+(face==null?0:face.cursor.overruns());}
+    long overruns(){return closedOverruns+(eye==null?0:eye.cursor.overruns())+(face==null?0:face.cursor.overruns());}
 
     private Mapping map(int kind, int minimum) throws Exception {
         Parcel request = Parcel.obtain(), reply = Parcel.obtain();

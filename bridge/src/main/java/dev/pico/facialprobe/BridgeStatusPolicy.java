@@ -11,6 +11,7 @@ final class BridgeStatusPolicy {
     enum Phase {
         STARTING,
         PAUSED_LOCAL,
+        PAUSED_ENHANCE_DISABLED,
         PAUSED_NO_COMMON,
         PAUSED_GAZE_EYE_OFF,
         STANDBY_DISCOVERY,
@@ -88,10 +89,39 @@ final class BridgeStatusPolicy {
                          boolean peerAwaitingSubLong, boolean avatarDisconnected, boolean avatarSendFailing,
                          boolean gazeConnected, boolean gazeWanted, boolean gazeDelivering,
                          int selection, int captureSelection, boolean live, ErrorKind startError) {
+        return resolve(localSelection, 0, 0, peerConnected, peerSubscribed, peerAwaitingSubLong, avatarDisconnected,
+                avatarSendFailing, gazeConnected, gazeWanted, gazeDelivering, selection, captureSelection, live, startError);
+    }
+
+    static Phase resolve(int rawLocalSelection, int enhanceBlockedMask, boolean peerConnected, boolean peerSubscribed,
+                         boolean peerAwaitingSubLong, boolean avatarDisconnected, boolean avatarSendFailing,
+                         boolean gazeConnected, boolean gazeWanted, boolean gazeDelivering,
+                         int selection, int captureSelection, boolean live, ErrorKind startError) {
+        return resolve(rawLocalSelection, enhanceBlockedMask, 0, peerConnected, peerSubscribed, peerAwaitingSubLong,
+                avatarDisconnected, avatarSendFailing, gazeConnected, gazeWanted, gazeDelivering,
+                selection, captureSelection, live, startError);
+    }
+
+    static Phase resolve(int rawLocalSelection, int enhanceBlockedMask, int peerRequestedMask,
+                         boolean peerConnected, boolean peerSubscribed,
+                         boolean peerAwaitingSubLong, boolean avatarDisconnected, boolean avatarSendFailing,
+                         boolean gazeConnected, boolean gazeWanted, boolean gazeDelivering,
+                         int selection, int captureSelection, boolean live, ErrorKind startError) {
+        int localSelection = rawLocalSelection & ~enhanceBlockedMask;
         if (captureSelection == 0) {
-            if (localSelection == 0) return Phase.PAUSED_LOCAL;
-            if (peerConnected && peerSubscribed && selection == 0) return Phase.PAUSED_NO_COMMON;
-            if (!peerConnected && gazeConnected && !gazeWanted) return Phase.PAUSED_GAZE_EYE_OFF;
+            if (rawLocalSelection == 0) return Phase.PAUSED_LOCAL;
+            if (localSelection == 0) return Phase.PAUSED_ENHANCE_DISABLED;
+            if (peerConnected && peerSubscribed && selection == 0) {
+                int rawCommon = rawLocalSelection & peerRequestedMask;
+                if (rawCommon != 0 && (rawCommon & enhanceBlockedMask) != 0) {
+                    return Phase.PAUSED_ENHANCE_DISABLED;
+                }
+                return Phase.PAUSED_NO_COMMON;
+            }
+            if (!peerConnected && gazeConnected && !gazeWanted) {
+                return (rawLocalSelection & 1) != 0 && (enhanceBlockedMask & 1) != 0
+                        ? Phase.PAUSED_ENHANCE_DISABLED : Phase.PAUSED_GAZE_EYE_OFF;
+            }
             return avatarDisconnected ? Phase.STANDBY_DISCOVERY : Phase.STANDBY_WAITING;
         }
         if (startError != null && startError != ErrorKind.NONE) {

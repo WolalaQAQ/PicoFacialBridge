@@ -2,6 +2,25 @@
 
 English | [简体中文](CHANGELOG_zh.md)
 
+## [0.8.1] - 2026-12-06
+
+### Features
+- **Automatic detection of channels disabled in PicoET-Enhance**: Reads the atomic `picoet.enhance.state` property (with bounded fallback to legacy `picoet.enhance.*` properties) while staying 100% rootless. When `PicoET-Enhance` disables eye or mouth inference, PicoFacialBridge automatically pauses forwarding for the disabled channel(s) without overwriting your saved Bridge preferences, locks the affected switch with a clear explanation, and surfaces the reason in the channel card, service banner, and foreground notification.
+- **Standalone native gaze gating**: When eye tracking is disabled in `PicoET-Enhance`, standalone native gaze forwarding is paused alongside avatar eyes and clearly labeled in the **Gaze** tab.
+- **On-demand shared-memory ring mapping**: `TrackingSession` now maps only the shared-memory rings actually needed by active channels (`needEyeRing` / `needFaceRing`) and dynamically syncs mappings when channels are toggled or paused.
+
+### Fixed
+- **False ring overruns in mouth-only mode**: Separated published `EPI1` v2 slot identity from per-group consumed timestamps in `TrackingBuffer.Cursor`, preventing mouth-only sessions from reporting false ring overruns when eye timestamps stay stationary.
+- **Idle/active UI mode ownership & switch state restoration**: Guarded idle mode refreshes with `BridgeState.modeGeneration` so stale background checks never overwrite active service state, refreshed mode before negotiating each loop, and disabled view-state auto-restoration on locked switches so configuration changes (such as language switches) preserve true preference state.
+
+### Design Rationale
+- Preferring the single atomic `picoet.enhance.state` property avoids torn reads while `PicoET-Enhance` switches modes or channel flags, while keeping compatibility with older `PicoET-Enhance` builds via legacy properties.
+- Mapping shared-memory rings on demand avoids opening unneeded system tracking handles when only one channel is active or when both channels are paused.
+
+### Notes & Caveats
+- `versionCode` is `12`. No changes to the BridgeSplit or standalone gaze wire protocols; existing preferences and release signing key are preserved for in-place upgrades from `v0.8.0`.
+- Full channel-disable coordination requires `PicoET-Enhance v2.8.3+`; older `PicoET-Enhance` versions and stock rootless setups continue to work identically.
+
 ## [0.8.0] - 2026-12-03
 
 ### Features

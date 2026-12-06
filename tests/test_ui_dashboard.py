@@ -172,6 +172,25 @@ class DashboardSourceTest(unittest.TestCase):
         self.assertIn('R.string.peer_unsubscribed_face', self.activity)
         self.assertIn('out.requestedMask', self.activity)
 
+    def test_enhance_disabled_channels_are_surfaced_and_gated(self):
+        detector = (JAVA / 'EnhanceDetector.java').read_text(encoding='utf-8')
+        self.assertIn('picoet.enhance.state', detector)
+        self.assertIn('picoet.enhance.eye', detector)
+        self.assertIn('picoet.enhance.mouth', detector)
+        self.assertIn('currentMode.enhanceBlockedMask()', self.service)
+        self.assertIn('PAUSED_ENHANCE_DISABLED', self.service)
+        self.assertIn('claimServiceMode()', self.service)
+        self.assertIn('releaseServiceMode()', self.service)
+        self.assertIn('session.open(needEyeRing, needFaceRing)', self.service)
+        self.assertIn('session.syncMappings(needEyeRing, needFaceRing)', self.service)
+        for name in ('enhance_banner_eye', 'enhance_banner_face', 'enhance_banner_both',
+                     'channel_enhance_disabled', 'ui_eye_enhance_blocked_hint', 'ui_face_enhance_blocked_hint'):
+            self.assertIn('R.string.' + name, self.activity)
+        self.assertIn('R.id.enhance_channel_banner', self.activity)
+        self.assertIn('refreshModeAsync(', self.activity)
+        self.assertIn('publishIdleMode(', self.activity)
+        self.assertIn('toggle.setSaveEnabled(false)', self.activity)
+
     def test_normal_user_ux_protections_are_wired(self):
         self.assertIn('R.id.headset_ip', self.activity)
         self.assertIn('R.id.copy_ip', self.activity)

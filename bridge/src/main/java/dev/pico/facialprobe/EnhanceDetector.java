@@ -13,19 +13,26 @@ import java.util.concurrent.TimeUnit;
  * or disabled module can never leave a stale "enhanced" behind).
  */
 final class EnhanceDetector {
+    static final String STATE_PROPERTY = "picoet.enhance.state";
     static final String MODE_PROPERTY = "picoet.enhance.mode";
     static final String GATE_PROPERTY = "picoet.enhance.gate";
+    static final String EYE_PROPERTY = "picoet.enhance.eye";
+    static final String MOUTH_PROPERTY = "picoet.enhance.mouth";
     // Magisk puts su at /sbin/su here; the others cover other installs. File.exists() needs no root.
     private static final String[] SU_PATHS = {"/sbin/su", "/system/bin/su", "/system/xbin/su", "/debug_ramdisk/su", "/system/sbin/su"};
 
     private EnhanceDetector() {}
 
     static TrackingMode.Info detect() {
+        String atomicState = property(STATE_PROPERTY);
+        TrackingMode.Info atomic = TrackingMode.detectFromState(rooted(), atomicState);
+        if (atomic != null) return atomic;
         String plugin = property(MODE_PROPERTY), gate = property(GATE_PROPERTY);
+        String eye = property(EYE_PROPERTY), mouth = property(MOUTH_PROPERTY);
         boolean published = !plugin.isEmpty() || !gate.isEmpty();
         // A published module state already proves the device is rooted; the su probe is best effort
         // because SELinux may hide even an existing binary from the app domain.
-        return TrackingMode.detect(rooted() || published, published, gate, plugin);
+        return TrackingMode.detect(rooted() || published, published, gate, plugin, eye, mouth);
     }
 
     static boolean rooted() {
@@ -54,13 +61,24 @@ final class EnhanceDetector {
         Process process = null;
         try {
             process = new ProcessBuilder("getprop", name).redirectErrorStream(true).start();
-            StringBuilder out = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-                for (int i = 0; i < 4; i++) { String line = reader.readLine(); if (line == null) break; out.append(line.trim()); }
-            }
-            if (!process.waitFor(1, TimeUnit.SECONDS)) process.destroy();
-            return out.toString().trim();
+            final Process proc = process;
+            final StringBuilder out = new StringBuilder();
+            Thread readerThread = new Thread(() -> {
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                    for (int i = 0; i < 4; i++) {
+                        String line = reader.readLine();
+                        if (line == null) break;
+                        out.append(line.trim());
+                    }
+                } catch (Exception ignored) {}
+            }, "GetpropReader");
+            readerThread.setDaemon(true);
+            readerThread.start();
+            boolean exited = proc.waitFor(250, TimeUnit.MILLISECONDS);
+            if (!exited) proc.destroyForcibly();
+            readerThread.join(50);
+            return exited ? out.toString().trim() : "";
         } catch (Exception ignored) { return ""; }
-        finally { if (process != null) process.destroy(); }
+        finally { if (process != null) process.destroyForcibly(); }
     }
 }
