@@ -2,6 +2,22 @@
 
 English | [简体中文](CHANGELOG_zh.md)
 
+## [0.8.2] - 2026-12-06
+
+### Features
+- **Dedicated switch for standalone native gaze**: Added an independent **Forward standalone native gaze** switch (`transmit_gaze`, enabled by default) on the **Gaze** tab. Standalone native gaze (for tools such as foveated rendering) is now completely decoupled from the **Eye & face** tab's Avatar switches and from `PicoET-Enhance` expression switches.
+- **Decoupled native eye tracking from eye expression inference**: Disabling eye expression inference in `PicoET-Enhance` no longer locks the Avatar Eye switch or blocks native eye (`E` packets) or standalone gaze. Native gaze and real pupil diameter keep streaming while the Eye card, banner, and notification note that eye expressions are off; when mouth inference is also unused, the facial shared-memory ring (`SHM kind=3`) is skipped automatically.
+
+### Fixed
+- **Byte-level filtering & Avatar epoch reset when eye expressions turn off**: Passed the active morphology mask into `FramePump` and `TrackingData.facePacket` so negotiated `mask=3` packets keep their wire layout for `UnifiedPicoModule` while filtering disabled eye update bits, validity flags, per-eye quality, and shapes to zero. Toggling eye expression availability on an active eye subscription now advances and acknowledges the Avatar `epoch` so receivers do not stay stuck on the last blink or gaze pose.
+- **Inspector, health watchdog, and mixed-consumer status**: Separated native-eye and expression display masks in Tracking Inspector so the **Native** tab stays live during gaze-only sessions; scoped freshness startup grace to newly required primary sources so auxiliary gaze changes cannot delay stalled-face recovery or mark a healthy face-only Avatar as waiting; distinguished enhance-blocked Avatar face output from no-common-channels while standalone gaze is streaming; updated Avatar Eye hints and docs to reflect the separate gaze switch.
+
+### Design Rationale
+- PICO OS runs native eye tracking (ET: gaze, real pupil, openness) independently from face tracking (FT: eye and mouth expression models). Keeping standalone gaze on its own switch and limiting `PicoET-Enhance` eye-off effects strictly to FT eye morphology aligns Bridge with the underlying hardware and OS boundaries without breaking `UnifiedPicoModule` or `GAZE-PROTOCOL` compatibility.
+
+### Notes & Caveats
+- `versionCode` is `13`. Fully wire-compatible with `UnifiedPicoModule` and existing standalone gaze clients; upgrades in place from `v0.8.0`/`v0.8.1` while preserving saved preferences (standalone gaze defaults to enabled).
+
 ## [0.8.1] - 2026-12-06
 
 ### Features

@@ -170,7 +170,7 @@ public final class BridgeUiTest extends Instrumentation {
         long previousPackets = BridgeState.gazePackets;
         try {
             prefs.edit().putBoolean("transmit_eye", true).putBoolean("transmit_face", true)
-                    .putString("language", "en").commit();
+                    .putBoolean("transmit_gaze", true).putString("language", "en").commit();
             activity = open();
             waitForIdleSync(); screenshot("ui-en.png");
             runOnMainSync(() -> {
@@ -209,14 +209,14 @@ public final class BridgeUiTest extends Instrumentation {
                 BridgeState.gazePackets = 12;
                 click(R.id.tab_gaze);
                 check(text(R.id.gaze_status).equals("Subscribed"), "Subscription is distinct from local transmission");
-                check(text(R.id.gaze_data).equals("Transmission off"), "Shared eye switch is respected");
+                check(text(R.id.gaze_data).equals("Fresh · valid combined gaze"), "Standalone gaze stays active even when Avatar eye switch is off");
                 check(text(R.id.gaze_client).equals("192.0.2.10:50001"), "Gaze endpoint");
                 check(text(R.id.gaze_id).equals("0123456789abcdef"), "Subscription ID");
                 check(text(R.id.gaze_epoch).equals("0000000000000007"), "Epoch");
                 check(text(R.id.gaze_packets).equals("12"), "Gaze packet count");
-                click(R.id.gaze_eye_settings);
-                check(activity.findViewById(R.id.page_avatar).getVisibility() == View.VISIBLE, "Gaze settings links to the shared switch");
-                click(R.id.switch_eye);
+                click(R.id.switch_gaze);
+                check(text(R.id.gaze_data).equals("Transmission off"), "Dedicated gaze switch controls standalone gaze");
+                click(R.id.switch_gaze);
                 ns = SystemClock.elapsedRealtimeNanos(); ms = SystemClock.elapsedRealtime();
                 BridgeState.gaze = new GazeStatus(GazeStatus.Link.SUBSCRIBED, "192.0.2.10:50001",
                         "0123456789abcdef", 7, ms + 3000, ns, false, "");
@@ -238,7 +238,39 @@ public final class BridgeUiTest extends Instrumentation {
             waitForIdleSync(); screenshot("ui-diagnostics.png");
             runOnMainSync(() -> click(R.id.tab_gaze));
             waitForIdleSync(); screenshot("ui-gaze.png");
+            // Re-enable Avatar Eye before inspectorTest (previous toggle test left Avatar switches off).
+            runOnMainSync(() -> {
+                click(R.id.tab_avatar);
+                click(R.id.switch_eye);
+                check((BridgePreferences.selection(prefs) & 1) != 0, "Avatar eye restored for expression inspector check");
+                click(R.id.tab_diagnostics);
+            });
             inspectorTest();
+            // Verify native-eye inspector stays LIVE while valid eye expressions stay OFF during gaze-only.
+            runOnMainSync(() -> prefs.edit().putBoolean("transmit_eye", false).putBoolean("transmit_gaze", true).commit());
+            openMonitor();
+            runOnMainSync(() -> {
+                byte[] sample = new byte[384]; java.nio.ByteBuffer exprSource = TrackingData.bytes(sample);
+                exprSource.putLong(0, SystemClock.elapsedRealtimeNanos()); exprSource.putFloat(296, 1); exprSource.putFloat(300, 1);
+                for (int shape : TrackingData.EYE_SHAPES) exprSource.putFloat(8 + shape * 4, .35f);
+                ExpressionStatus.Accumulator exprReadings = new ExpressionStatus.Accumulator();
+                exprReadings.accept(java.util.Collections.singletonList(sample), 1);
+                BridgeState.expressions = exprReadings.snapshot();
+                byte[] eye = new byte[200]; java.nio.ByteBuffer nativeSource = TrackingData.bytes(eye);
+                nativeSource.putLong(168, SystemClock.elapsedRealtimeNanos());
+                nativeSource.putInt(0, 0x904); nativeSource.putInt(4, 0x904); nativeSource.putInt(8, 2);
+                nativeSource.putFloat(84, 1); nativeSource.putFloat(88, 1);
+                nativeSource.putFloat(92, 35); nativeSource.putFloat(96, 42);
+                NativeEyeStatus.Accumulator nativeReadings = new NativeEyeStatus.Accumulator();
+                nativeReadings.accept(java.util.Collections.singletonList(eye), 1);
+                BridgeState.nativeEye = nativeReadings.snapshot(true); BridgeState.udp = true;
+                monitorActivity.render();
+                check(text(R.id.expression_summary).contains("Valid: 0"), "Eye expressions report Valid: 0 when Avatar eye is off");
+                click(R.id.expression_native);
+                check(text(R.id.expression_summary).contains("13/13"), "Native eye stays live for standalone gaze-only sessions");
+                click(R.id.expression_back);
+            });
+            waitForIdleSync(); monitorActivity = null;
             transportSmokeTest();
             result.putString("stream", "PASS: " + checks + " bilingual UI/persistence/selection/transport checks\n");
             resultCode = Activity.RESULT_OK;
@@ -247,7 +279,7 @@ public final class BridgeUiTest extends Instrumentation {
         } finally {
             // Only restore test-touched preferences; never clear grants or unrelated settings.
             SharedPreferences.Editor edit = prefs.edit();
-            for (String key : new String[]{"transmit_eye", "transmit_face", "language"}) {
+            for (String key : new String[]{"transmit_eye", "transmit_face", "transmit_gaze", "language"}) {
                 Object value = saved.get(key);
                 if (value instanceof Boolean) edit.putBoolean(key, (Boolean)value);
                 else if (value instanceof String) edit.putString(key, (String)value);

@@ -67,11 +67,11 @@ flowchart LR
 
 ### 1. 在头显上安装 APK
 
-1. 从 [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases) 下载 `PicoFacialBridge-v<版本>-arm64-v8a-release.apk`（例如 `PicoFacialBridge-v0.8.1-arm64-v8a-release.apk`）。Release 页面附带的源码 ZIP 不是安装包。
+1. 从 [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases) 下载 `PicoFacialBridge-v<版本>-arm64-v8a-release.apk`（例如 `PicoFacialBridge-v0.8.2-arm64-v8a-release.apk`）。Release 页面附带的源码 ZIP 不是安装包。
 2. 使用头显内的文件管理器或常用侧载工具安装。如果习惯使用 ADB，开启开发者模式与 USB 调试后连接头显并执行：
 
    ```sh
-   adb install -r PicoFacialBridge-v0.8.1-arm64-v8a-release.apk
+   adb install -r PicoFacialBridge-v0.8.2-arm64-v8a-release.apk
    ```
 
 3. 在头显的 2D 应用列表中打开 **PicoFacialBridge**。确认系统设置里已开启眼动与面部追踪，点击**启动**，并授予应用请求的两项追踪权限。
@@ -103,7 +103,7 @@ flowchart LR
 
 如果头显安装了可选的 [PicoET-Enhance](https://github.com/WolalaQAQ/PicoET-Enhance) Magisk 模块，PicoFacialBridge 会自动识别为**增强模式**，并向 PC 转发真实瞳孔直径以及逐眼独立表情（包括经由 `X` 包传输的独立右眉心上抬）。
 
-当 `PicoET-Enhance`（`v2.8.3+`）关闭了眼部或嘴部推理时，PicoFacialBridge 会自动检测被关闭的通道，暂停对应通道的转发与共享内存采集（关闭眼部时同步暂停独立原生视线），同时保留你本地保存的开关状态，并在对应卡片、服务顶部横幅和常驻通知中提示原因。
+当 `PicoET-Enhance` 关闭了嘴部推理时，PicoFacialBridge 会自动暂停面捕转发与不需要的面部共享内存采集，保留本地开关设置，并在面捕卡片、顶部横幅和常驻通知中提示原因。当 `PicoET-Enhance` 仅关闭眼部表情推理（眨眼、眉部与眼动形态）时，原生眼神追踪（视线、真实瞳孔直径与独立原生视线）不受影响并继续正常转发，同时在眼追卡片与横幅中提示眼部表情已关闭。
 
 PicoFacialBridge 本身始终保持免 Root；模块安装与头显端后处理参数配置均在 [PicoET-Enhance](https://github.com/WolalaQAQ/PicoET-Enhance) 中管理。
 
@@ -117,7 +117,7 @@ PicoFacialBridge 本身始终保持免 Root；模块安装与头显端后处理�
 
 用于管理发往 `UnifiedPicoModule` 的 Avatar 眼面捕数据：
 
-- **传输眼追 / 传输面捕：** 两个通道可独立开关，修改即时生效并自动保存。两项同时关闭时暂停采集与转发，但保留发现与控制通信。
+- **传输眼追 / 传输面捕：** 两个 Avatar 通道可独立开关，修改即时生效并自动保存。两项同时关闭时仅暂停 Avatar 转发，保留发现、控制通信以及独立原生视线（在**独立视线**页单独开关）。
 - **发送频率（Hz）：** 统计最近 1 秒内成功发给 Avatar 客户端的新源帧数，重复旧帧与心跳不计入。显示 `0 Hz` 表示未连接客户端、通道已关闭、PC 未订阅该通道，或暂无新鲜采样。
 - **通道交集规则：** 实际发送的通道是本地开关与 PC 订阅的交集。当 PC 仅订阅眼追时（例如在 VRCFT 中关闭了面捕，或使用外部面捕混搭），眼周表情（眨眼、眉毛、`EyeWide`、`EyeSquint` 等）仍会随原生眼动一同发送，面捕卡片会显示 `0.0 Hz` 与**PC 未订阅（PC 端未开启，或正使用外部面捕）**——头显端的**传输面捕**可以保持常开，待 PC 重新订阅后会自动恢复。仅开启面捕时，不发送原生眼动数据和眼周表情。
 - **PC 连接与头显 IP：** 显示当前连接的 PC 地址、已发送包数以及头显当前局域网 IPv4 地址，并提供一键**复制头显 IP** 按钮，方便手动填写 `Bridge.IP`。
@@ -129,7 +129,7 @@ PicoFacialBridge 本身始终保持免 Root；模块安装与头显端后处理�
 
 - 显示订阅状态（`等待客户端订阅`、`已订阅`、`客户端已退订`、`订阅已过期` 或 `发送失败`）、客户端地址、订阅 ID、会话 epoch、租约剩余时间、发送频率与已发送包数。
 - 单独列出**原生样本**状态（`等待新样本`、`新鲜 · 融合视线有效`、`样本新鲜 · 视线无效` 或 `样本已过期`）与最新源样本年龄。
-- 点击**前往眼追传输设置**可跳回眼面捕页的共用眼追开关；关闭该开关会同时停止 Avatar 眼部和独立视线两路输出。
+- **转发独立原生视线：** 独立的本地开关（默认开启），与「眼面捕」页的开关以及 `PicoET-Enhance` 的表情推理开关完全解耦。
 
 ### 诊断
 
@@ -149,7 +149,7 @@ PicoFacialBridge 本身始终保持免 Root；模块安装与头显端后处理�
 
 - **独立生命周期：** Avatar 眼面捕客户端与独立视线客户端各自连接、续租和停止，互不干扰，停止其一不会退订另一方。
 - **低延迟原生 `E` 包：** 仅订阅视线时，只发送最新一帧新鲜（150 ms 以内）的原生 `E` 样本，不等待面部表情，也不发送 `A` / `F` / `X` 包。
-- **共用本地眼追开关：** 需保持 PicoFacialBridge 中的**传输眼追**处于开启状态；关闭后会同时停止两路眼动输出。
+- **独立本地视线开关：** 由**独立视线**页中的**转发独立原生视线**开关单独控制（默认开启），不受 Avatar 眼追/面捕开关或表情推理开关影响。
 
 控制命令、租约续期、epoch 规则及报文偏移请参阅 [GAZE-PROTOCOL_zh.md](GAZE-PROTOCOL_zh.md)。
 

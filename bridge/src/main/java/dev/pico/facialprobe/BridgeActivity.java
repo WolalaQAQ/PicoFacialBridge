@@ -47,7 +47,7 @@ public final class BridgeActivity extends Activity {
     private BridgeUi ui;
     private TextView status, serviceHint, modeBadge, logs, eyeRate, faceRate, eyeHealth, faceHealth;
     private TextView enhanceBanner, eyeHint, faceHint;
-    private Switch eyeSwitch, faceSwitch;
+    private Switch eyeSwitch, faceSwitch, gazeSwitch;
     private View statusDot;
     private TextView avatarClient, avatarPackets, headsetIp, modeText, address, frames, overruns, diagnosticError;
     private TextView gazeState, gazeRate, gazePackets, gazeClient, gazeId, gazeEpoch, gazeLease;
@@ -245,9 +245,9 @@ public final class BridgeActivity extends Activity {
         gazeData = ui.field(sample, s(R.string.ui_sample_state), R.id.gaze_data, false);
         gazeAge = ui.field(sample, s(R.string.ui_sample_age), R.id.gaze_age, true);
         gazeEyeState = ui.field(sample, s(R.string.ui_eye_gate), R.id.gaze_eye_state, false);
-        ui.gap(sample, 16); ui.text(sample, s(R.string.ui_gaze_switch_hint), 13, FAINT);
-        ui.gap(sample, 12);
-        ui.button(sample, s(R.string.ui_eye_settings), () -> selectTab(0)).setId(R.id.gaze_eye_settings);
+        ui.gap(sample, 16);
+        gazeSwitch = addSwitch(sample, R.id.switch_gaze, R.string.transmit_gaze, BridgePreferences.GAZE);
+        ui.gap(sample, 8); ui.text(sample, s(R.string.ui_gaze_switch_hint), 13, FAINT);
         LinearLayout error = ui.card(parent); ui.title(error, s(R.string.ui_last_error));
         ui.gap(error, 10); gazeError = ui.text(error, "", 13, MUTED); gazeError.setId(R.id.gaze_error);
         gazeError.setTextIsSelectable(true); gazeError.setTypeface(MONO);
@@ -453,12 +453,13 @@ public final class BridgeActivity extends Activity {
         TrackingMode.Info mode = BridgeState.mode;
         int rawMask = BridgePreferences.selection(prefs);
         boolean rawEye = (rawMask & 1) != 0, rawFace = (rawMask & 2) != 0;
-        boolean eyeBlocked = mode.eyeBlocked, faceBlocked = mode.mouthBlocked;
-        boolean sendEye = rawEye && !eyeBlocked, sendFace = rawFace && !faceBlocked;
-        if (eyeBlocked && faceBlocked) {
+        boolean rawGaze = BridgePreferences.gazeEnabled(prefs);
+        boolean eyeExprOff = mode.eyeBlocked, faceBlocked = mode.mouthBlocked;
+        boolean sendEye = rawEye, sendFace = rawFace && !faceBlocked;
+        if (eyeExprOff && faceBlocked) {
             enhanceBanner.setText(s(R.string.enhance_banner_both));
             enhanceBanner.setVisibility(View.VISIBLE);
-        } else if (eyeBlocked) {
+        } else if (eyeExprOff) {
             enhanceBanner.setText(s(R.string.enhance_banner_eye));
             enhanceBanner.setVisibility(View.VISIBLE);
         } else if (faceBlocked) {
@@ -469,17 +470,20 @@ public final class BridgeActivity extends Activity {
         }
         syncingSwitches = true;
         try {
-            eyeSwitch.setEnabled(!eyeBlocked);
-            eyeSwitch.setAlpha(eyeBlocked ? 0.52f : 1f);
-            eyeSwitch.setChecked(!eyeBlocked && rawEye);
+            eyeSwitch.setEnabled(true);
+            eyeSwitch.setAlpha(1f);
+            eyeSwitch.setChecked(rawEye);
             faceSwitch.setEnabled(!faceBlocked);
             faceSwitch.setAlpha(faceBlocked ? 0.52f : 1f);
             faceSwitch.setChecked(!faceBlocked && rawFace);
+            gazeSwitch.setEnabled(true);
+            gazeSwitch.setAlpha(1f);
+            gazeSwitch.setChecked(rawGaze);
         } finally {
             syncingSwitches = false;
         }
-        eyeHint.setText(s(eyeBlocked ? R.string.ui_eye_enhance_blocked_hint : R.string.ui_eye_hint));
-        eyeHint.setTextColor(eyeBlocked ? AMBER : FAINT);
+        eyeHint.setText(s(eyeExprOff ? R.string.ui_eye_enhance_blocked_hint : R.string.ui_eye_hint));
+        eyeHint.setTextColor(eyeExprOff ? AMBER : FAINT);
         faceHint.setText(s(faceBlocked ? R.string.ui_face_enhance_blocked_hint : R.string.ui_face_hint));
         faceHint.setTextColor(faceBlocked ? AMBER : FAINT);
         OutputStatus out = BridgeState.outputs;
@@ -490,7 +494,7 @@ public final class BridgeActivity extends Activity {
         double[] hz = BridgeState.rates.hz(nowNanos);
         eyeRate.setText(s(R.string.ui_value_hz, sendEye && !eyeUnsubscribed && BridgeState.udp ? hz[0] : 0d));
         faceRate.setText(s(R.string.ui_value_hz, sendFace && !faceUnsubscribed && BridgeState.udp ? hz[1] : 0d));
-        renderChannelHealth(eyeHealth, eyeBlocked, sendEye, eyeUnsubscribed, R.string.peer_unsubscribed_eye,
+        renderChannelHealth(eyeHealth, false, sendEye, eyeUnsubscribed, R.string.peer_unsubscribed_eye,
                 BridgeState.eye, peerConnected, peerSubscribed);
         renderChannelHealth(faceHealth, faceBlocked, sendFace, faceUnsubscribed, R.string.peer_unsubscribed_face,
                 BridgeState.face, peerConnected, peerSubscribed);
@@ -518,8 +522,8 @@ public final class BridgeActivity extends Activity {
         boolean canCopyIp = !net.isEmpty();
         copyIpButton.setEnabled(canCopyIp);
         copyIpButton.setAlpha(canCopyIp ? 1f : 0.42f);
-        String blockedSummary = (eyeBlocked && faceBlocked) ? s(R.string.mode_enhance_blocked_both)
-                : eyeBlocked ? s(R.string.mode_enhance_blocked_eye)
+        String blockedSummary = (eyeExprOff && faceBlocked) ? s(R.string.mode_enhance_blocked_both)
+                : eyeExprOff ? s(R.string.mode_enhance_blocked_eye)
                 : faceBlocked ? s(R.string.mode_enhance_blocked_face) : "";
         String badgeLabel = s(mode.enhance ? R.string.ui_mode_enhanced : R.string.ui_mode_normal);
         modeBadge.setText(blockedSummary.isEmpty() ? badgeLabel : badgeLabel + " · " + blockedSummary);
@@ -533,7 +537,7 @@ public final class BridgeActivity extends Activity {
         overruns.setText(s(R.string.ui_value_count, BridgeState.ringOverruns));
         diagnosticError.setText(BridgeState.error.isEmpty() ? s(R.string.ui_no_error) : BridgeState.error);
         diagnosticError.setTextColor(BridgeState.error.isEmpty() ? MUTED : RED);
-        renderGaze(sendEye, eyeBlocked, nowMs, nowNanos);
+        renderGaze(rawGaze, nowMs, nowNanos);
         logButton.setText(s(showingLogs ? R.string.hide_logs : R.string.show_logs));
         logs.setVisibility(showingLogs ? View.VISIBLE : View.GONE);
         if (showingLogs && selectedTab == 2) {
@@ -541,7 +545,7 @@ public final class BridgeActivity extends Activity {
             if (!value.contentEquals(logs.getText())) logs.setText(value);
         }
     }
-    private void renderGaze(boolean eyeEnabled, boolean eyeBlocked, long nowMs, long nowNanos) {
+    private void renderGaze(boolean gazeEnabled, long nowMs, long nowNanos) {
         GazeStatus snapshot = BridgeState.gaze;
         GazeStatus.Link link = snapshot.connection(nowMs);
         int linkLabel;
@@ -555,21 +559,20 @@ public final class BridgeActivity extends Activity {
         }
         gazeState.setText(s(linkLabel));
         gazeState.setTextColor(link == GazeStatus.Link.SUBSCRIBED ? SAGE : link == GazeStatus.Link.FAILED ? RED : MUTED);
-        gazeRate.setText(s(R.string.ui_value_hz, eyeEnabled && BridgeState.udp ? BridgeState.gazeRates.hz(nowNanos)[0] : 0d));
+        gazeRate.setText(s(R.string.ui_value_hz, gazeEnabled && BridgeState.udp ? BridgeState.gazeRates.hz(nowNanos)[0] : 0d));
         gazePackets.setText(s(R.string.ui_value_count, BridgeState.gazePackets));
         gazeClient.setText(shown(snapshot.endpoint)); gazeId.setText(shown(snapshot.id));
         gazeEpoch.setText(snapshot.epoch == 0 ? "—" : String.format(Locale.ROOT, "%016x", snapshot.epoch));
         gazeLease.setText(link == GazeStatus.Link.SUBSCRIBED ? s(R.string.ui_value_seconds, snapshot.leaseRemainingMs(nowMs) / 1000d) : "—");
-        GazeStatus.Data data = snapshot.data(eyeEnabled, nowMs, nowNanos);
+        GazeStatus.Data data = snapshot.data(gazeEnabled, nowMs, nowNanos);
         int dataLabel = data == GazeStatus.Data.OFF ? R.string.disabled : data == GazeStatus.Data.FRESH ? R.string.ui_data_fresh :
                 data == GazeStatus.Data.INVALID ? R.string.ui_data_invalid : data == GazeStatus.Data.STALE ? R.string.ui_data_stale : R.string.ui_data_waiting;
         gazeData.setText(s(dataLabel)); gazeData.setTextColor(data == GazeStatus.Data.FRESH ? SAGE :
                 data == GazeStatus.Data.INVALID || data == GazeStatus.Data.STALE ? AMBER : MUTED);
         long age = snapshot.sourceAgeNanos(nowNanos);
         gazeAge.setText(age < 0 ? "—" : s(R.string.ui_value_ms, age / 1_000_000d));
-        gazeEyeState.setText(s(eyeBlocked ? R.string.ui_enhance_blocked_short
-                : eyeEnabled ? R.string.ui_enabled : R.string.ui_disabled));
-        gazeEyeState.setTextColor(eyeBlocked ? AMBER : eyeEnabled ? SAGE : MUTED);
+        gazeEyeState.setText(s(gazeEnabled ? R.string.ui_enabled : R.string.ui_disabled));
+        gazeEyeState.setTextColor(gazeEnabled ? SAGE : MUTED);
         gazeError.setText(snapshot.error.isEmpty() ? s(R.string.ui_no_error) : snapshot.error);
         gazeError.setTextColor(snapshot.error.isEmpty() ? MUTED : RED);
     }

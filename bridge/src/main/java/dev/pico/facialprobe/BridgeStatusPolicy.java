@@ -19,6 +19,7 @@ final class BridgeStatusPolicy {
         RUNNING_SEND_ERROR,
         RUNNING_STREAMING,
         RUNNING_GAZE_ONLY_AVATAR_NO_COMMON,
+        RUNNING_GAZE_ONLY_AVATAR_ENHANCE_DISABLED,
         RUNNING_AWAITING_SUB,
         RUNNING_GAZE_STREAMING,
         RUNNING_GAZE_WAITING,
@@ -109,6 +110,9 @@ final class BridgeStatusPolicy {
                          int selection, int captureSelection, boolean live, ErrorKind startError) {
         int localSelection = rawLocalSelection & ~enhanceBlockedMask;
         if (captureSelection == 0) {
+            if (!peerConnected && gazeConnected && !gazeWanted) {
+                return Phase.PAUSED_GAZE_EYE_OFF;
+            }
             if (rawLocalSelection == 0) return Phase.PAUSED_LOCAL;
             if (localSelection == 0) return Phase.PAUSED_ENHANCE_DISABLED;
             if (peerConnected && peerSubscribed && selection == 0) {
@@ -117,10 +121,6 @@ final class BridgeStatusPolicy {
                     return Phase.PAUSED_ENHANCE_DISABLED;
                 }
                 return Phase.PAUSED_NO_COMMON;
-            }
-            if (!peerConnected && gazeConnected && !gazeWanted) {
-                return (rawLocalSelection & 1) != 0 && (enhanceBlockedMask & 1) != 0
-                        ? Phase.PAUSED_ENHANCE_DISABLED : Phase.PAUSED_GAZE_EYE_OFF;
             }
             return avatarDisconnected ? Phase.STANDBY_DISCOVERY : Phase.STANDBY_WAITING;
         }
@@ -136,7 +136,12 @@ final class BridgeStatusPolicy {
             if (peerConnected && avatarSendFailing) return Phase.RUNNING_SEND_ERROR;
             if (peerConnected && peerSubscribed && selection != 0) return Phase.RUNNING_STREAMING;
             if (peerConnected && peerSubscribed && selection == 0 && gazeWanted) {
-                return gazeDelivering ? Phase.RUNNING_GAZE_ONLY_AVATAR_NO_COMMON : Phase.RUNNING_GAZE_WAITING;
+                if (!gazeDelivering) return Phase.RUNNING_GAZE_WAITING;
+                int rawCommon = rawLocalSelection & peerRequestedMask;
+                if (rawCommon != 0 && (rawCommon & enhanceBlockedMask) != 0) {
+                    return Phase.RUNNING_GAZE_ONLY_AVATAR_ENHANCE_DISABLED;
+                }
+                return Phase.RUNNING_GAZE_ONLY_AVATAR_NO_COMMON;
             }
             if (!peerConnected && gazeWanted) {
                 return gazeDelivering ? Phase.RUNNING_GAZE_STREAMING : Phase.RUNNING_GAZE_WAITING;

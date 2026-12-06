@@ -40,7 +40,7 @@ final class ExpressionPanel extends LinearLayout {
     private NativeEyeStatus nativeEye = NativeEyeStatus.empty();
     private OutputStatus outputs = OutputStatus.empty();
     private long now;
-    private int mask, region;
+    private int mask, nativeMask, region;
     private boolean running, frozen, activeOnly;
     private String query = "";
     private final boolean chinese;
@@ -57,9 +57,11 @@ final class ExpressionPanel extends LinearLayout {
         ui.equally(title, 12); title.setSingleLine(true); title.setTypeface(SERIF);
         freeze = ui.button(toolbar, s(R.string.expressions_freeze), () -> {
             frozen = !frozen;
-            if (!frozen) update(BridgeState.expressions, BridgeState.nativeEye, BridgeState.outputs, android.os.SystemClock.elapsedRealtimeNanos(),
-                    BridgePreferences.selection(BridgePreferences.get(context)), BridgeState.udp);
-            else redraw();
+            if (!frozen) {
+                android.content.SharedPreferences prefs = BridgePreferences.get(context);
+                update(BridgeState.expressions, BridgeState.nativeEye, BridgeState.outputs, android.os.SystemClock.elapsedRealtimeNanos(),
+                        BridgePreferences.selection(prefs), BridgePreferences.nativeEyeMask(prefs), BridgeState.udp);
+            } else redraw();
         });
         freeze.setId(R.id.expression_freeze);
         freeze.setLayoutParams(new LayoutParams(-2, ui.dp(48)));
@@ -152,8 +154,13 @@ final class ExpressionPanel extends LinearLayout {
         for (int i = 0; i < groups.length; i++) if (groups[i].getId() == selected) selectRegion(i);
     }
     void update(ExpressionStatus value, NativeEyeStatus eye, OutputStatus output, long time, int enabledMask, boolean serviceRunning) {
+        update(value, eye, output, time, enabledMask, enabledMask, serviceRunning);
+    }
+    void update(ExpressionStatus value, NativeEyeStatus eye, OutputStatus output, long time,
+                int expressionMask, int nativeEyeMask, boolean serviceRunning) {
         if (frozen) return;
-        snapshot = value; nativeEye = eye; outputs = output; now = time; mask = enabledMask; running = serviceRunning; redraw();
+        snapshot = value; nativeEye = eye; outputs = output; now = time;
+        mask = expressionMask; nativeMask = nativeEyeMask; running = serviceRunning; redraw();
     }
     private ExpressionStatus.Data data(int shape) { return snapshot.data(shape, now, mask, running); }
     private int stateLabel(ExpressionStatus.Data data) {
@@ -189,9 +196,9 @@ final class ExpressionPanel extends LinearLayout {
         if (region == NATIVE_REGION) {
             live = 0;
             for (int field = 0; field < NativeEyeStatus.COUNT; field++)
-                if (nativeEye.data(field, now, mask, running) == ExpressionStatus.Data.LIVE) live++;
+                if (nativeEye.data(field, now, nativeMask, running) == ExpressionStatus.Data.LIVE) live++;
             long age = nativeEye.ageNanos(now);
-            reading = s(R.string.native_summary, s(frozen ? R.string.native_frozen : stateLabel(nativeEye.sampleData(now, mask, running))),
+            reading = s(R.string.native_summary, s(frozen ? R.string.native_frozen : stateLabel(nativeEye.sampleData(now, nativeMask, running))),
                     live, age < 0 ? "—" : s(R.string.ui_value_ms, age / 1_000_000d));
         }
         if (activeOnly) reading = s(R.string.expressions_active_filter, reading);
@@ -200,7 +207,7 @@ final class ExpressionPanel extends LinearLayout {
         freeze.setText(s(frozen ? R.string.expressions_resume : R.string.expressions_freeze));
         freeze.setSelected(frozen); ui.styleButton(freeze, frozen);
         nativeView.setVisibility(region == NATIVE_REGION ? VISIBLE : GONE); meters.setVisibility(region == NATIVE_REGION ? GONE : VISIBLE);
-        if (region == NATIVE_REGION) nativeView.update(nativeEye, now, mask, running, query, activeOnly); else meters.filter();
+        if (region == NATIVE_REGION) nativeView.update(nativeEye, now, nativeMask, running, query, activeOnly); else meters.filter();
         empty.setVisibility((region == NATIVE_REGION ? nativeView.visibleCount() == 0 : meters.visible.isEmpty()) ? VISIBLE : GONE);
     }
 

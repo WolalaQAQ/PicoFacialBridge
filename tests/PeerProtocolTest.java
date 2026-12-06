@@ -27,6 +27,13 @@ public final class PeerProtocolTest {
         check(peer.takeDiscovery());
         check(peer.receive("new", message("DISCOVER_DAEMON"), 29000)); check(peer.shouldPing(29000));
         check(peer.takeDiscovery()); // Same endpoint may be a freshly restarted receiver.
+        check(!peer.advanceEpoch(1000L)); // Unsubscribed session never advances epoch.
+        check(peer.receive("new", message("PXR_SUB id=0123456789abcdef mask=3"), 29100));
+        check(peer.takeSubscriptionReply());
+        check(peer.updateSelection(3, 5000L));
+        long beforeEpoch = peer.epoch();
+        check(peer.advanceEpoch(6000L));
+        check(peer.epoch() > beforeEpoch && peer.takeSubscriptionReply());
         peer.clear(); check(!peer.connected()); check(!peer.shouldPing(30000));
         check(PeerProtocol.PING.length == 6 && PeerProtocol.PING[5] == 0);
         System.out.println("PASS: " + checks + " UDP protocol checks");

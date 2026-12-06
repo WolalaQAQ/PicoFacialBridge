@@ -78,25 +78,28 @@ public final class BridgeStatusPolicyTest {
                 == BridgeStatusPolicy.Phase.STARTING_WAITING_FRAMES,
                 "Session open awaiting first fresh frame reports starting/waiting");
 
-        // PicoET-Enhance channel-disabled states
-        check(BridgeStatusPolicy.resolve(3, 3, false, false, false, false, false, false, false, false, 0, 0, false, BridgeStatusPolicy.ErrorKind.NONE)
+        // PicoET-Enhance channel-disabled states (mouth/face channel only; eye expressions never block native eye/gaze)
+        check(BridgeStatusPolicy.resolve(2, 2, false, false, false, false, false, false, false, false, 0, 0, false, BridgeStatusPolicy.ErrorKind.NONE)
                 == BridgeStatusPolicy.Phase.PAUSED_ENHANCE_DISABLED,
-                "Both channels disabled by PicoET-Enhance reports enhance-paused rather than local-paused");
-        check(BridgeStatusPolicy.resolve(1, 1, true, true, false, false, false, false, false, false, 0, 0, false, BridgeStatusPolicy.ErrorKind.NONE)
+                "Face-only local selection blocked by PicoET-Enhance reports enhance-paused rather than local-paused");
+        check(BridgeStatusPolicy.resolve(2, 2, 2, true, true, false, false, false, false, false, false, 0, 0, false, BridgeStatusPolicy.ErrorKind.NONE)
                 == BridgeStatusPolicy.Phase.PAUSED_ENHANCE_DISABLED,
-                "Eye-only local selection blocked by PicoET-Enhance reports enhance-paused");
-        check(BridgeStatusPolicy.resolve(3, 1, false, false, false, false, false, true, false, false, 0, 0, false, BridgeStatusPolicy.ErrorKind.NONE)
+                "Face-only PC + local face blocked by PicoET-Enhance reports enhance-disabled");
+        check(BridgeStatusPolicy.resolve(3, 2, 2, true, true, false, false, false, false, false, false, 0, 0, false, BridgeStatusPolicy.ErrorKind.NONE)
                 == BridgeStatusPolicy.Phase.PAUSED_ENHANCE_DISABLED,
-                "Gaze-only client with eye blocked by PicoET-Enhance reports enhance-paused");
+                "Local both + PC face-only + PicoET mouth-off reports enhance-disabled instead of no-common");
         check(BridgeStatusPolicy.resolve(3, 2, true, true, false, false, false, false, false, false, 1, 1, true, BridgeStatusPolicy.ErrorKind.NONE)
                 == BridgeStatusPolicy.Phase.RUNNING_STREAMING,
                 "Mouth disabled by PicoET-Enhance still streams eye channel normally");
-        check(BridgeStatusPolicy.resolve(3, 1, 1, true, true, false, false, false, false, false, false, 0, 0, false, BridgeStatusPolicy.ErrorKind.NONE)
-                == BridgeStatusPolicy.Phase.PAUSED_ENHANCE_DISABLED,
-                "Local both + PC eye-only + PicoET eye-off reports enhance-disabled instead of no-common");
+        check(BridgeStatusPolicy.resolve(0, 0, 0, false, false, false, false, false, true, false, false, 0, 0, false, BridgeStatusPolicy.ErrorKind.NONE)
+                == BridgeStatusPolicy.Phase.PAUSED_GAZE_EYE_OFF,
+                "Standalone gaze subscribed with independent gaze switch off reports gaze pause even when avatar switches are off");
         check(BridgeStatusPolicy.resolve(1, 2, 2, true, true, false, false, false, false, false, false, 0, 0, false, BridgeStatusPolicy.ErrorKind.NONE)
                 == BridgeStatusPolicy.Phase.PAUSED_NO_COMMON,
                 "Local eye-only + PC face-only with no raw overlap stays no-common");
+        check(BridgeStatusPolicy.resolve(2, 2, 2, true, true, false, false, false, true, true, true, 0, 1, true, BridgeStatusPolicy.ErrorKind.NONE)
+                == BridgeStatusPolicy.Phase.RUNNING_GAZE_ONLY_AVATAR_ENHANCE_DISABLED,
+                "Standalone gaze streaming with avatar face blocked by PicoET-Enhance reports enhance-disabled instead of no-common");
 
         // SendFailureTracker: one failed ping must NOT evict a recovered PC before retry
         BridgeStatusPolicy.SendFailureTracker tracker = new BridgeStatusPolicy.SendFailureTracker();

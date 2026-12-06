@@ -89,19 +89,22 @@ SOURCES = {
             static boolean udp;
         }
     """,
+    "android/content/SharedPreferences.java": "package android.content; public interface SharedPreferences {}",
     PACKAGE + "BridgePreferences.java": """
         package dev.pico.facialprobe;
         final class BridgePreferences {
             static int mask;
-            static Object get(android.app.Activity activity) { return null; }
-            static int selection(Object prefs) { return mask; }
+            static boolean gaze = true;
+            static android.content.SharedPreferences get(android.app.Activity activity) { return null; }
+            static int selection(android.content.SharedPreferences prefs) { return mask; }
+            static int nativeEyeMask(android.content.SharedPreferences prefs) { return mask | (gaze ? 1 : 0); }
         }
     """,
     PACKAGE + "ExpressionPanel.java": """
         package dev.pico.facialprobe;
         final class ExpressionPanel {
             static ExpressionPanel latest;
-            int updates, saves, restores, mask;
+            int updates, saves, restores, mask, nativeMask;
             long now;
             Object expressions, nativeEye, outputs;
             boolean running;
@@ -109,9 +112,9 @@ SOURCES = {
             void setId(int id) {}
             void saveState(android.os.Bundle saved) { saves++; }
             void restoreState(android.os.Bundle saved) { restores++; }
-            void update(Object values, Object eye, Object sent, long time, int selection, boolean active) {
+            void update(Object values, Object eye, Object sent, long time, int selection, int nativeSelection, boolean active) {
                 updates++; expressions = values; nativeEye = eye; outputs = sent;
-                now = time; mask = selection; running = active;
+                now = time; mask = selection; nativeMask = nativeSelection; running = active;
             }
         }
     """,
@@ -138,13 +141,15 @@ SOURCES = {
                         BridgeState.expressions = new Object(); BridgeState.nativeEye = new Object();
                         BridgeState.outputs = new Object(); BridgeState.udp = (i & 1) == 0;
                         BridgePreferences.mask = i % 4;
+                        BridgePreferences.gaze = (i % 3) != 0;
                         frames.step(1_000_000_000L / hz);
                         check(panel.updates == before + i + 1 && frames.pendingCount() == 1,
                                 "Every display frame renders exactly once; no fixed 10Hz gate or duplicate callbacks");
                         check(panel.expressions == BridgeState.expressions && panel.nativeEye == BridgeState.nativeEye
                                 && panel.outputs == BridgeState.outputs, "Each frame reads the newest source references directly");
                         check(panel.now == SystemClock.now && panel.mask == BridgePreferences.mask
-                                && panel.running == BridgeState.udp, "Freshness and local gates use the current elapsed clock");
+                                && panel.nativeMask == (BridgePreferences.mask | (BridgePreferences.gaze ? 1 : 0))
+                                && panel.running == BridgeState.udp, "Freshness and local gates use separate expression/native masks");
                     }
                 }
                 Object held = panel.expressions; int before = panel.updates;

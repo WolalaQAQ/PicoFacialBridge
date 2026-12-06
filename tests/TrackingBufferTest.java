@@ -128,20 +128,26 @@ public final class TrackingBufferTest {
                 && TrackingMode.statusValue("mode=left", "gate").isEmpty(), "Status line parser");
         TrackingMode.Info mouthOff = TrackingMode.detect(true, true, "on", "dual", "on", "off");
         check(!mouthOff.eyeBlocked && mouthOff.mouthBlocked && mouthOff.enhanceBlockedMask() == 2
-                && mouthOff.allowedMask(3) == 1 && mouthOff.anyChannelBlocked(),
+                && mouthOff.enhanceNoticeMask() == 2 && mouthOff.allowedMask(3) == 1
+                && mouthOff.morphologyMask(1) == 1 && mouthOff.anyChannelBlocked(),
                 "PicoET-Enhance mouth=off blocks only face channel while keeping eye");
         TrackingMode.Info eyeOff = TrackingMode.detect(true, true, "on", "dual", "off", "on");
-        check(eyeOff.eyeBlocked && !eyeOff.mouthBlocked && eyeOff.enhanceBlockedMask() == 1
-                && eyeOff.allowedMask(3) == 2 && eyeOff.anyChannelBlocked(),
-                "PicoET-Enhance eye=off blocks only eye channel while keeping face");
+        check(eyeOff.eyeBlocked && !eyeOff.mouthBlocked && eyeOff.enhanceBlockedMask() == 0
+                && eyeOff.enhanceNoticeMask() == 1 && eyeOff.allowedMask(3) == 3
+                && eyeOff.morphologyMask(3) == 2 && eyeOff.morphologyMask(1) == 0 && eyeOff.anyChannelBlocked(),
+                "PicoET-Enhance eye=off never blocks native eye channel; only drops eye morphology");
         TrackingMode.Info bothOff = TrackingMode.detect(true, true, "on", "dual", "off", "off");
-        check(bothOff.eyeBlocked && bothOff.mouthBlocked && bothOff.enhanceBlockedMask() == 3
-                && bothOff.allowedMask(3) == 0,
-                "PicoET-Enhance eye=off and mouth=off blocks both channels");
+        check(bothOff.eyeBlocked && bothOff.mouthBlocked && bothOff.enhanceBlockedMask() == 2
+                && bothOff.enhanceNoticeMask() == 3 && bothOff.allowedMask(3) == 1
+                && bothOff.morphologyMask(1) == 0 && bothOff.morphologyMask(3) == 2,
+                "PicoET-Enhance eye=off and mouth=off blocks face channel while keeping native eye");
         TrackingMode.Info pluginOff = TrackingMode.detect(true, true, "off", "off", "off", "off");
-        check(!pluginOff.eyeBlocked && !pluginOff.mouthBlocked && pluginOff.enhanceBlockedMask() == 0,
+        check(!pluginOff.eyeBlocked && !pluginOff.mouthBlocked && pluginOff.enhanceBlockedMask() == 0
+                && pluginOff.enhanceNoticeMask() == 0 && pluginOff.morphologyMask(3) == 3,
                 "When enhanced plugin is off, eye/mouth block flags never suppress native channels");
         check(!mouthOff.sameAs(enhance), "Channel-block transitions trigger mode refresh");
+        check(mouthOff.sameNativeMode(enhance) && eyeOff.sameNativeMode(enhance),
+                "Expression-only toggles preserve native mode so standalone gaze is never reset");
         TrackingMode.Info atomicEyeOff = TrackingMode.detectFromState(false, "mode=dual gate=on eye=off mouth=on");
         check(atomicEyeOff != null && atomicEyeOff.enhance && atomicEyeOff.eyeBlocked && !atomicEyeOff.mouthBlocked,
                 "Atomic state property parses mode/gate/eye/mouth without tearing");

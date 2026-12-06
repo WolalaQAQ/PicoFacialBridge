@@ -34,14 +34,28 @@ public final class TrackingMode {
         }
         /** True only when the enhancement plugin really computes independent per-eye gaze. */
         public boolean keepPerEyeGaze() { return enhance && DUAL.equals(plugin); }
-        /** Bitmask (1 = eye, 2 = face/mouth) of channels explicitly disabled by PicoET-Enhance. */
-        public int enhanceBlockedMask() { return (eyeBlocked ? 1 : 0) | (mouthBlocked ? 2 : 0); }
+        /**
+         * Bitmask of Avatar channels fully disabled by PicoET-Enhance.
+         * Only mouth/face (bit 1) has no alternate source when mouth inference is off;
+         * disabling eye expression inference (eyeBlocked) never stops native headset gaze/pupil (E packets)
+         * or standalone gaze, so bit 0 is intentionally never blocked here.
+         */
+        public int enhanceBlockedMask() { return mouthBlocked ? 2 : 0; }
+        /** Bitmask (1 = eye expressions off, 2 = mouth expressions off) for UI and notification hints. */
+        public int enhanceNoticeMask() { return (eyeBlocked ? 1 : 0) | (mouthBlocked ? 2 : 0); }
+        /** Which FT expression groups (1 = eye expressions, 2 = mouth expressions) still need SHM kind=3 capture. */
+        public int morphologyMask(int primaryCaptureSelection) {
+            return (((primaryCaptureSelection & 1) != 0 && !eyeBlocked) ? 1 : 0)
+                    | (primaryCaptureSelection & 2);
+        }
         public int allowedMask(int localSelection) { return localSelection & ~enhanceBlockedMask(); }
         public boolean anyChannelBlocked() { return eyeBlocked || mouthBlocked; }
-        public boolean sameAs(Info other) {
+        public boolean sameNativeMode(Info other) {
             return other != null && rooted == other.rooted && enhanceModule == other.enhanceModule
-                    && gateOn == other.gateOn && enhance == other.enhance && plugin.equals(other.plugin)
-                    && eyeBlocked == other.eyeBlocked && mouthBlocked == other.mouthBlocked;
+                    && gateOn == other.gateOn && enhance == other.enhance && plugin.equals(other.plugin);
+        }
+        public boolean sameAs(Info other) {
+            return sameNativeMode(other) && eyeBlocked == other.eyeBlocked && mouthBlocked == other.mouthBlocked;
         }
     }
 

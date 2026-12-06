@@ -126,8 +126,68 @@ public final class IndependentExpressionTest {
         check(report.contains("distinctLRM=3/3/1"), "v1 has one clock, so its packet advances both eyes: " + report);
         check(stats.report(7 * SECOND).contains("packets=0"), "Counters reset after each report");
     }
+    private static void morphologyFiltering() throws Exception {
+        long now = 10 * SECOND;
+        // v2 sample carrying all 3 groups (updated=7) while eye expressions are disabled (mask=3, morphologyMask=2):
+        // must keep negotiated header mask=3 (263 bytes) for UnifiedPicoModule, strip eye update bits to 4,
+        // clear eye validity, zero all 19 eye shapes and rightInner/quality, and preserve mouth values.
+        byte[] v2Both = frame(2, now, now, now, 7);
+        ByteBuffer srcV2 = TrackingData.bytes(v2Both);
+        srcV2.putFloat(8 + 28 * 4, 0.85f); // EyeBlinkL (eye shape)
+        srcV2.putFloat(8 + 1 * 4, 0.42f);  // Mouth/face shape
+        byte[] outV2 = TrackingData.facePacket(v2Both, 3, 2, 99L, now);
+        check(outV2 != null && outV2.length == 263 && outV2[0] == 'X' && outV2[1] == 3,
+                "v2 eye-off keeps negotiated mask=3 X v2 framing");
+        check(outV2[2] == 2, "v2 eye-off clears eye validity bit and preserves mouth validity");
+        ByteBuffer dstV2 = TrackingData.bytes(outV2);
+        check(dstV2.getFloat(19 + 28 * 4) == 0f && dstV2.getFloat(19 + 1 * 4) == 0.42f,
+                "v2 eye-off zeros disabled eye shapes and keeps mouth shapes");
+        int ext = 19 + 52 * 4;
+        check(dstV2.getInt(ext) == 2 && dstV2.getFloat(ext + 4) == 0f
+                && dstV2.getInt(ext + 8) == 0 && dstV2.getInt(ext + 12) == 0
+                && dstV2.getInt(ext + 16) == 4,
+                "v2 eye-off clears rightInner/per-eye quality and filters updated bits to mouth (4)");
+        // Pure eye update (updated=3) with morphologyMask=2 must be suppressed completely.
+        check(TrackingData.facePacket(frame(2, now, now, now, 3), 3, 2, 99L, now) == null,
+                "v2 eye-only update is suppressed when eye expressions are disabled");
+
+        // v1 X layout with mask=3, morphologyMask=2 must keep mask=3, clear eye validity/quality/values.
+        byte[] v1Both = frame(1, now, 0, 0, 0);
+        TrackingData.bytes(v1Both).putFloat(8 + 28 * 4, 0.77f);
+        TrackingData.bytes(v1Both).putFloat(8 + 1 * 4, 0.33f);
+        byte[] outV1 = TrackingData.facePacket(v1Both, 3, 2, 99L, now);
+        check(outV1 != null && outV1.length == 243 && outV1[0] == 'X' && outV1[1] == 3 && outV1[2] == 2,
+                "v1 eye-off preserves negotiated X v1 layout with eye validity cleared");
+        ByteBuffer dstV1 = TrackingData.bytes(outV1);
+        check(dstV1.getFloat(19 + 28 * 4) == 0f && dstV1.getFloat(19 + 1 * 4) == 0.33f
+                && dstV1.getFloat(ext + 4) == 0f && dstV1.getInt(ext + 8) == 0 && dstV1.getInt(ext + 12) == 0,
+                "v1 eye-off zeros disabled eye shapes, rightInner, and per-eye quality");
+
+        // Stock F (no EPI1) layout with mask=3, morphologyMask=2 must keep mask=3, clear eye validity and eye shapes.
+        byte[] stock = new byte[384];
+        ByteBuffer srcStock = TrackingData.bytes(stock);
+        srcStock.putLong(0, now);
+        srcStock.putFloat(296, 1f);
+        srcStock.putFloat(300, 1f);
+        srcStock.putFloat(8 + 28 * 4, 0.9f);
+        srcStock.putFloat(8 + 1 * 4, 0.55f);
+        byte[] outStock = TrackingData.facePacket(stock, 3, 2, 99L, now);
+        check(outStock != null && outStock.length == 227 && outStock[0] == 'F' && outStock[1] == 3 && outStock[2] == 2,
+                "Stock F eye-off preserves negotiated mask=3 layout and clears eye validity");
+        ByteBuffer dstStock = TrackingData.bytes(outStock);
+        check(dstStock.getFloat(19 + 28 * 4) == 0f && dstStock.getFloat(19 + 1 * 4) == 0.55f,
+                "Stock F eye-off zeros disabled eye shapes while keeping mouth shapes");
+
+        // Eye-only subscription (sendEye=true, sendFace=false) with morphologyMask=0 emits only native E packets.
+        FramePump p = new FramePump();
+        p.epoch = 42L;
+        List<byte[]> sent = new ArrayList<>();
+        p.accept(Arrays.asList(CadenceTest.eye(now, 0.1f)), Arrays.asList(v2Both), now, true, false, 0, sent::add);
+        check(sent.size() == 1 && sent.get(0)[0] == 'E' && sent.get(0)[1] == 1,
+                "Eye-only with eye expressions disabled emits native E packet alone");
+    }
     public static void main(String[] args) throws Exception {
-        framing(); freshness(); pump(); groupedCursor(); deliveryStats();
+        framing(); freshness(); pump(); groupedCursor(); deliveryStats(); morphologyFiltering();
         System.out.println("PASS: " + checks + " independent-expression X v1/v2 checks");
     }
 }

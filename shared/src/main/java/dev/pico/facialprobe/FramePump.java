@@ -48,6 +48,11 @@ final class FramePump {
     }
     void accept(List<byte[]> eyes, List<byte[]> faces, long now, boolean sendEye, boolean sendFace, Sink sink) throws Exception {
         int mask = (sendEye ? 1 : 0) | (sendFace ? 2 : 0);
+        accept(eyes, faces, now, sendEye, sendFace, mask, sink);
+    }
+    void accept(List<byte[]> eyes, List<byte[]> faces, long now, boolean sendEye, boolean sendFace, int morphologyMask, Sink sink) throws Exception {
+        int mask = (sendEye ? 1 : 0) | (sendFace ? 2 : 0);
+        int permittedMorphology = mask & morphologyMask;
         int e = 0, f = 0;
         while (e < eyes.size() || f < faces.size()) {
             long eyeTime = e < eyes.size() ? TrackingData.eyeTimestamp(eyes.get(e)) : Long.MAX_VALUE;
@@ -57,9 +62,9 @@ final class FramePump {
             if (faceChanged) { face = faces.get(f++); observeFace(); }
             if (eyeChanged && sendEye && TrackingData.eyeFresh(eye, now))
                 sink.send(TrackingData.eyePacket(eye, keepPerEyeGaze, mask, epoch));
-            // Eye-only still needs expression morphology, sent as A or independent X.
-            if (faceChanged && mask != 0) {
-                byte[] packet = TrackingData.facePacket(face, mask, epoch, now);
+            // Only forward expression morphology groups that are both subscribed and enabled.
+            if (faceChanged && permittedMorphology != 0) {
+                byte[] packet = TrackingData.facePacket(face, mask, permittedMorphology, epoch, now);
                 if (packet != null) sink.send(packet);
             }
         }

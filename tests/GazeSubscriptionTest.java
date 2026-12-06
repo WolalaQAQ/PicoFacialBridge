@@ -121,6 +121,10 @@ public final class GazeSubscriptionTest {
                 "Standalone gaze can reconnect its own stalled native source");
         check(!StreamHealth.reconnectDue(true, true, now, StreamHealth.requiredFreshness(0, true, now, 0)),
                 "Standalone gaze does not wait for morphology updates");
+        check(!StreamHealth.reconnectDue(true, true, now, StreamHealth.requiredFreshness(1, 0, false, now, 0)),
+                "Native eye-only avatar with eye expressions disabled does not wait for morphology updates");
+        check(StreamHealth.reconnectDue(true, true, now, StreamHealth.requiredFreshness(3, 2, false, now, 0)),
+                "Avatar eye+face with eye expressions disabled still monitors mouth morphology freshness");
         check(StreamHealth.reconnectDue(true, false, now, StreamHealth.requiredFreshness(2, true, now, now)),
                 "Actual shared Binder failure still permits recovery");
         System.out.println("PASS: " + checks + " direct-gaze subscription/coexistence/freshness checks");

@@ -97,6 +97,13 @@ final class PeerProtocol {
         epoch = Math.max(epoch + 1, nowNanos);
         return true;
     }
+    /** Advances the epoch and queues a fresh ACK when expression availability changes at the same channel mask. */
+    boolean advanceEpoch(long nowNanos) {
+        if (!subscribed()) return false;
+        epoch = Math.max(epoch + 1, nowNanos);
+        subscriptionReply = true;
+        return true;
+    }
     byte[] acknowledgement() {
         return ("PXR_SUB_ACK id=" + subscriptionId + " mask=" + effectiveMask + " epoch="
                 + String.format(java.util.Locale.ROOT, "%016x", epoch)).getBytes(StandardCharsets.US_ASCII);

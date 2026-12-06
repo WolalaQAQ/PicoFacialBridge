@@ -48,7 +48,7 @@
     <item name="gaze_data" type="id" />
     <item name="gaze_age" type="id" />
     <item name="gaze_eye_state" type="id" />
-    <item name="gaze_eye_settings" type="id" />
+    <item name="switch_gaze" type="id" />
     <item name="gaze_error" type="id" />
     <item name="diagnostic_address" type="id" />
     <item name="diagnostic_frames" type="id" />

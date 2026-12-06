@@ -12,7 +12,7 @@ This document specifies the direct UDP subscription protocol that lets a PC gaze
 - **Client endpoint:** The gaze client binds its own PC UDP port (typically an ephemeral port) and sends commands directly to `<headset-ipv4>:9030`. Acknowledgements and data packets return to that exact client IP and port. Do not bind PC port `9030` (used by `UnifiedPicoModule`).
 - **Coexistence with BridgeSplit:** PicoFacialBridge serves one BridgeSplit avatar client and one standalone gaze client concurrently. Their subscription IDs, epochs, stop commands, and timeouts are completely separate.
 - **Single gaze owner:** A second gaze endpoint cannot take over an active gaze subscription until the current lease expires or the active owner unsubscribes.
-- **Shared local eye switch:** The headset's local **Transmit eye tracking** switch gates both avatar eye output and standalone gaze output. Remote clients cannot override it.
+- **Dedicated local gaze switch:** The headset's local **Forward standalone native gaze** switch (on the **Gaze** tab, enabled by default) controls standalone gaze output independently of Avatar eye/face switches and `PicoET-Enhance` expression switches. Remote clients cannot override it.
 - **Security boundary:** Trusted-LAN protocol with no encryption or cryptographic authentication. Subscription IDs distinguish sessions but are not authentication tokens.
 
 ---
@@ -24,7 +24,7 @@ All control messages use pure ASCII with **no trailing newline and no NUL byte**
 | Command | Direction | Wire Format | Meaning |
 |---|---|---|---|
 | **Subscribe / Renew** | PC → Headset | `PXR_GAZE_SUB id=<16-hex>` | Starts a gaze session or renews an active lease. |
-| **Acknowledge** | Headset → PC | `PXR_GAZE_ACK id=<16-hex> epoch=<16-hex> enabled=<0\|1>` | Confirms active subscription, current epoch, and local eye-switch state. |
+| **Acknowledge** | Headset → PC | `PXR_GAZE_ACK id=<16-hex> epoch=<16-hex> enabled=<0\|1>` | Confirms active subscription, current epoch, and standalone gaze switch state. |
 | **Unsubscribe** | PC → Headset | `PXR_GAZE_STOP id=<16-hex>` | Ends the gaze session immediately without affecting any avatar client. |
 
 ### Example Exchange
@@ -47,8 +47,8 @@ PC      -> Headset : PXR_GAZE_STOP id=0123456789abcdef
 
 ### Epochs & Local Switch Changes
 - `epoch` is a positive signed 64-bit integer formatted as 16 lowercase hexadecimal digits.
-- `enabled=0` indicates that the headset's **Transmit eye tracking** switch is off. The client may continue renewing the lease, but no `E` samples are sent until the switch is turned back on.
-- Toggling the local eye switch, switching tracking mode, or restarting the underlying tracking session advances the gaze `epoch` and sends a fresh `PXR_GAZE_ACK` before any samples for the new epoch are transmitted. None of these events alter the BridgeSplit avatar session's ID or epoch.
+- `enabled=0` indicates that the headset's **Forward standalone native gaze** switch is off. The client may continue renewing the lease, but no `E` samples are sent until the switch is turned back on.
+- Toggling the local standalone gaze switch, changing the native tracking mode (`normal`/`enhance` or plugin), or restarting the underlying tracking session advances the gaze `epoch` and sends a fresh `PXR_GAZE_ACK` before any samples for the new epoch are transmitted. Toggling the standalone gaze switch or renewing/stopping a gaze subscription never alters the BridgeSplit avatar session's ID or epoch (and toggling `PicoET-Enhance` expression-only switches never resets standalone gaze).
 
 ### Client Validation & Recovery Rules
 1. Verify that every incoming `PXR_GAZE_ACK` and `E` packet comes from the expected headset endpoint and matches the active `id` / `epoch`.

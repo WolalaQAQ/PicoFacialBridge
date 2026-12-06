@@ -91,52 +91,82 @@ public final class TrackingData {
 
     /** Runtime forwarding filters each group's update bit against its own source clock. */
     static byte[] facePacket(byte[] face, int mask, long epoch, long now) {
-        if (!faceFresh(face, now, mask)) return null;
-        byte[] packet = facePacket(face, mask, epoch);
+        return facePacket(face, mask, mask, epoch, now);
+    }
+
+    /**
+     * Runtime forwarding with separate negotiated channel mask and active morphology mask.
+     * Preserves the negotiated header mask and packet layout required by UnifiedPicoModule while
+     * suppressing or zeroing expression groups disabled in PicoET-Enhance (e.g. eye=off, mouth=on).
+     */
+    static byte[] facePacket(byte[] face, int mask, int morphologyMask, long epoch, long now) {
+        int permitted = mask & morphologyMask;
+        if (permitted == 0 || !faceFresh(face, now, permitted)) return null;
+        byte[] packet = encodeFacePacket(face, mask, permitted, epoch);
         if (independentVersion(face) == 2 && (mask & 1) != 0) {
             int count = mask == 1 ? EYE_SHAPES.length : FACE_SHAPE_COUNT;
-            bytes(packet).putInt(HEADER_SIZE + count * 4 + 16, freshGroups(face, now, mask));
+            bytes(packet).putInt(HEADER_SIZE + count * 4 + 16, freshGroups(face, now, permitted));
         }
         return packet;
     }
 
     /** Directly serializes only the subscribed morphology from a >=384-byte vendor facial prefix. */
     static byte[] facePacket(byte[] face, int mask, long epoch) {
+        return encodeFacePacket(face, mask, mask, epoch);
+    }
+
+    private static byte[] encodeFacePacket(byte[] face, int mask, int morphologyMask, long epoch) {
         if (face == null || face.length < 384) throw new IllegalArgumentException("Facial prefix too short");
         if (mask < 1 || mask > 3) throw new IllegalArgumentException("Unsupported channel mask");
+        int permitted = mask & morphologyMask;
+        if (permitted == 0) throw new IllegalArgumentException("No permitted morphology groups");
         int[] shapes = mask == 1 ? EYE_SHAPES : mask == 2 ? FACE_ONLY_SHAPES : null;
         int count = shapes == null ? FACE_SHAPE_COUNT : shapes.length;
         ByteBuffer src = bytes(face);
         int version = independentVersion(face);
         boolean independent = (mask & 1) != 0 && version != 0;
+        boolean permitEye = (permitted & 1) != 0;
         int extension = HEADER_SIZE + count * 4;
         byte[] packet = new byte[extension + (independent ? INDEPENDENT_EXTENSION_SIZE + (version == 2 ? 20 : 0) : 0)];
         ByteBuffer dst = bytes(packet);
-        int valid = ((src.getFloat(296) == 1f ? 1 : 0) | (src.getFloat(300) == 1f ? 2 : 0)) & mask;
+        int valid = ((src.getFloat(296) == 1f ? 1 : 0) | (src.getFloat(300) == 1f ? 2 : 0)) & permitted;
         header(dst, independent ? INDEPENDENT_TAG : mask == 1 ? AUX_TAG : FACE_TAG, mask, valid, epoch,
                 version == 2 && mask == 2 ? src.getLong(240) : src.getLong(0));
         for (int i = 0; i < count; i++) {
-            float value = src.getFloat(8 + (shapes == null ? i : shapes[i]) * 4);
+            int shapeId = shapes == null ? i : shapes[i];
+            float value = (!permitEye && isEyeShape(shapeId)) ? 0f : src.getFloat(8 + shapeId * 4);
             // No per-shape presence bits: zero a single non-finite sentinel instead of
             // invalidating the whole eye/face group, so one bad slot cannot blank the frame.
             dst.putFloat(HEADER_SIZE + i * 4, Float.isFinite(value) ? value : 0f);
         }
         if (independent) {
-            float rightInner = src.getFloat(216);
-            boolean rightFinite = Float.isFinite(rightInner);
             dst.putInt(extension, version);
-            dst.putFloat(extension + 4, rightFinite ? rightInner : 0f);
-            dst.putInt(extension + 8, src.getInt(220));
-            dst.putInt(extension + 12, rightFinite ? src.getInt(224) : 0);
-            if (!rightFinite && src.getInt(220) == 0) dst.put(HEADER_VALID, (byte) (valid & ~1));
+            if (permitEye) {
+                float rightInner = src.getFloat(216);
+                boolean rightFinite = Float.isFinite(rightInner);
+                dst.putFloat(extension + 4, rightFinite ? rightInner : 0f);
+                dst.putInt(extension + 8, src.getInt(220));
+                dst.putInt(extension + 12, rightFinite ? src.getInt(224) : 0);
+                if (!rightFinite && src.getInt(220) == 0) dst.put(HEADER_VALID, (byte) (valid & ~1));
+            } else {
+                dst.putFloat(extension + 4, 0f);
+                dst.putInt(extension + 8, 0);
+                dst.putInt(extension + 12, 0);
+            }
             if (version == 2) {
                 // EPI1: left source remains at 0; updates L/R/mouth at 236, mouth/right at 240/248.
-                dst.putInt(extension + 16, src.getInt(236) & (mask == 1 ? 3 : 7));
+                int allowedUpdateBits = (permitEye ? 3 : 0) | ((permitted & 2) != 0 ? 4 : 0);
+                dst.putInt(extension + 16, src.getInt(236) & allowedUpdateBits);
                 dst.putLong(extension + 20, src.getLong(240));
                 dst.putLong(extension + 28, src.getLong(248));
             }
         }
         return packet;
+    }
+
+    private static boolean isEyeShape(int shape) {
+        for (int eye : EYE_SHAPES) if (eye == shape) return true;
+        return false;
     }
 
     // The receiver picks per-eye gaze solely from 0x100 (EYE_GAZE_VECTOR_VALID) and reads pupil

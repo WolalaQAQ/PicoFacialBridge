@@ -67,11 +67,11 @@ Verified on **PICO 4 Pro** running **PICO OS 5.13.7** (Android 10 / API 29, `arm
 
 ### 1. Install the APK on your headset
 
-1. Download `PicoFacialBridge-v<version>-arm64-v8a-release.apk` (for example `PicoFacialBridge-v0.8.1-arm64-v8a-release.apk`) from [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases). Do not download the GitHub source ZIP.
+1. Download `PicoFacialBridge-v<version>-arm64-v8a-release.apk` (for example `PicoFacialBridge-v0.8.2-arm64-v8a-release.apk`) from [Releases](https://github.com/WolalaQAQ/PicoFacialBridge/releases). Do not download the GitHub source ZIP.
 2. Sideload the APK with your usual headset file manager or installer. If you prefer ADB, enable Developer Mode and USB Debugging, connect the headset, and run:
 
    ```sh
-   adb install -r PicoFacialBridge-v0.8.1-arm64-v8a-release.apk
+   adb install -r PicoFacialBridge-v0.8.2-arm64-v8a-release.apk
    ```
 
 3. Open **PicoFacialBridge** from the headset's 2D app library. Ensure eye and face tracking are enabled in PICO system settings, tap **Start**, and grant both tracking permissions when prompted.
@@ -103,7 +103,7 @@ Verified on **PICO 4 Pro** running **PICO OS 5.13.7** (Android 10 / API 29, `arm
 
 If your headset has the optional [PicoET-Enhance](https://github.com/WolalaQAQ/PicoET-Enhance) Magisk module installed, PicoFacialBridge automatically detects **Enhanced mode** and forwards real pupil diameter alongside independent per-eye expressions (including separate right inner-brow tracking via `X` packets).
 
-When `PicoET-Enhance` (`v2.8.3+`) disables eye or mouth expression inference, PicoFacialBridge automatically detects the disabled channel(s), pauses forwarding and shared-memory capture for those channels (including standalone native gaze when eye inference is off), preserves your saved Bridge switches, and explains the paused state in the channel cards, service banner, and foreground notification.
+When `PicoET-Enhance` disables mouth inference, PicoFacialBridge automatically pauses face forwarding and shared-memory capture without changing your saved Bridge switches, and explains the paused state in the Face card, banner, and notification. When `PicoET-Enhance` disables eye expression inference (blink, brows, eye look), native headset eye tracking (gaze, real pupil diameter, and standalone native gaze) stays active and continues forwarding while the Eye card and banner note that eye expressions are off.
 
 PicoFacialBridge itself remains completely rootless. Post-processing settings and module installation live in [PicoET-Enhance](https://github.com/WolalaQAQ/PicoET-Enhance).
 
@@ -117,7 +117,7 @@ The app stays organized around a persistent service header (status, detected tra
 
 Controls avatar tracking sent to `UnifiedPicoModule`:
 
-- **Transmit eye tracking / Transmit face tracking:** Independent channel switches saved automatically and applied immediately. Turning both off pauses capture and transmission while keeping discovery and control alive.
+- **Transmit eye tracking / Transmit face tracking:** Independent Avatar channel switches saved automatically and applied immediately. Turning both off pauses Avatar output while keeping discovery, control, and standalone native gaze (controlled separately on the **Gaze** tab) unaffected.
 - **Send rates (Hz):** Counts new source frames successfully sent to the avatar client over the last second. Held frames and keepalives are excluded, so `0 Hz` means no client is connected, the channel is off, the PC did not subscribe to that channel, or no fresh frames are arriving.
 - **Channel intersection rule:** Only channels enabled locally *and* subscribed to by the PC are sent. When the PC subscribes to eye tracking only (for example when face tracking is disabled in VRCFT, or when an external mouth tracker handles face tracking), eye-region expressions (blink, brows, `EyeWide`, `EyeSquint`, etc.) are still sent alongside native eye data, and the Face card shows `0.0 Hz` with **Not subscribed by PC (disabled on PC or external face active)** — you can leave **Transmit face tracking** turned on in Bridge so face tracking resumes automatically when the PC re-enables it. When only face tracking is active, neither native eye data nor eye-region expressions are sent.
 - **PC connection & Headset IP:** Shows the connected PC address, sent packet count, and the headset's current LAN IPv4 address with a one-tap **Copy headset IP** button for manual `Bridge.IP` setup.
@@ -129,7 +129,7 @@ Optional tab for third-party tools that read raw gaze directly (regular VRChat /
 
 - Displays subscription state (`Waiting for a subscriber`, `Subscribed`, `Client unsubscribed`, `Subscription expired`, or `Send failed`), client endpoint, subscription ID, epoch, remaining lease, send rate, and packet count.
 - Reports the latest **Native sample** state (`Waiting`, `Fresh · valid combined gaze`, `Fresh sample · invalid gaze`, or `Sample expired`) and source age separately.
-- **Eye transmission settings** jumps back to the shared eye switch on the Eye & face tab. Disabling that switch stops both avatar eyes and standalone gaze output.
+- **Forward standalone native gaze:** Dedicated local switch for standalone native gaze (enabled by default), completely independent of the Eye & face tab and `PicoET-Enhance` expression switches.
 
 ### Diagnostics
 
@@ -149,7 +149,7 @@ Compatible PC gaze consumers can subscribe directly to the headset on **UDP 9030
 
 - **Independent lifecycle:** The avatar client and standalone gaze client connect, renew, and stop independently. Stopping one never unsubscribes the other.
 - **Low-latency native `E` packets:** Gaze-only sessions forward only the newest fresh native `E` sample (within 150 ms) without waiting for facial expressions or sending `A`/`F`/`X` packets.
-- **Shared local eye gate:** Keep **Transmit eye tracking** enabled in PicoFacialBridge; turning it off gates both outputs.
+- **Dedicated local gaze switch:** Controlled by **Forward standalone native gaze** on the **Gaze** tab (enabled by default), independent of avatar eye/face switches and expression inference settings.
 
 For wire commands, lease renewal, epoch handling, and byte offsets, see [GAZE-PROTOCOL.md](GAZE-PROTOCOL.md).
 

@@ -27,8 +27,9 @@ public final class ExpressionActivity extends Activity {
         render();
     }
     void render() {
+        android.content.SharedPreferences prefs = BridgePreferences.get(this);
         panel.update(BridgeState.expressions, BridgeState.nativeEye, BridgeState.outputs, SystemClock.elapsedRealtimeNanos(),
-                BridgePreferences.selection(BridgePreferences.get(this)), BridgeState.udp);
+                BridgePreferences.selection(prefs), BridgePreferences.nativeEyeMask(prefs), BridgeState.udp);
     }
     @Override public void onSaveInstanceState(Bundle saved) { panel.saveState(saved); super.onSaveInstanceState(saved); }
     @Override public void onResume() { super.onResume(); choreographer.postFrameCallback(refresh); }
