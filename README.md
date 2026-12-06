@@ -7,6 +7,7 @@ Rootless LAN eye and face tracking bridge for PICO 4 Pro. Runs alongside Virtual
 [![Android CI](https://github.com/WolalaQAQ/PicoFacialBridge/actions/workflows/android.yml/badge.svg)](https://github.com/WolalaQAQ/PicoFacialBridge/actions/workflows/android.yml)
 [![Release](https://img.shields.io/github/v/release/WolalaQAQ/PicoFacialBridge)](https://github.com/WolalaQAQ/PicoFacialBridge/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![PicoEnhance](https://img.shields.io/badge/Suite-PicoEnhance-0A24FF.svg)](https://wolalaqaq.github.io/PicoEnhance/)
 
 **English** | [简体中文](README_zh.md)
 
@@ -270,3 +271,7 @@ This is an independent community project. It is not an official PICO product and
 ## License
 
 Licensed under the [MIT License](LICENSE), consistent with the upstream projects. The full license and retained upstream copyright notice are in [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); both files are bundled inside every APK and GitHub Release.
+
+---
+
+Part of the **[PicoEnhance](https://wolalaqaq.github.io/PicoEnhance/)** suite ([GitHub](https://github.com/WolalaQAQ/PicoEnhance)).
