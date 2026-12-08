@@ -2,6 +2,21 @@
 
 English | [简体中文](CHANGELOG_zh.md)
 
+## [0.8.3] - 2026-12-08
+
+### Fixed
+- **`Network.bindSocket()` `EPERM` failures on Android 10 (VPNs & background networks)**:
+  - Declared the normal `android.permission.CHANGE_NETWORK_STATE` permission so Android 10 `netd` allows binding non-foreground or secondary physical interfaces (`Required permission: NETWORK`).
+  - When the OS still rejects `Network.bindSocket()` with `EPERM` (for example while an active `VpnService` such as Virtual Hosts or a LAN-bypass proxy blocks underlying physical socket binding), `BridgeTransport` now keeps the already-bound local IPv4 channel operational in IP-only fallback mode (`interfaces=wlan0(ip-only)`) under its real Android `Network` topology handle instead of closing the socket and retrying every 3 seconds with zero packets sent.
+  - Logs `IFACE_NETWORK_BIND_FALLBACK` once per fallback route (with `vpn=true/false` diagnostic context), automatically probes and restores full `Network.bindSocket()` in place (`IFACE_NETWORK_BIND_RESTORED`) on periodic reconciliation when the VPN/restriction clears without dropping active sessions, and still fails closed when multiple physical LAN interfaces share overlapping subnets to preserve cross-LAN route isolation.
+- **Selector lifecycle & topology reconciliation hardening**:
+  - Snapshots `Selector.selectedKeys()` before iterating in `BridgeTransport.poll()` and defers cancelled-key flushing to `sync()` so wildcard fault recovery cannot mutate a live iterator or leave stale bound sockets open across channel replacement.
+  - Snapshots interface handles once per `sync()`, retires sockets absent from the final active set, guards `sendMatchingSubnetDiscovery()` against retired routes, refreshes reused channel subnet prefix lengths without reopening sockets, and fails closed if a non-null `NetworkBinder` returns `null`.
+
+### Notes & Caveats
+- `versionCode` is `14`. Wire-compatible with `UnifiedPicoModule` and existing standalone gaze clients; upgrades in place from `v0.8.0`–`v0.8.2` while preserving saved preferences.
+- If a VPN tunnels local LAN subnets without LAN bypass (capturing your PC's LAN IP into `tun0`), a rootless app cannot bypass `netd`; exclude PicoFacialBridge in the VPN app's per-app bypass list or enable LAN bypass.
+
 ## [0.8.2] - 2026-12-06
 
 ### Features

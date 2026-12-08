@@ -30,11 +30,48 @@ import java.util.function.Consumer;
  * plus per-interface channels bound to their local IPv4 and Android Network identity.
  */
 final class BridgeTransport implements AutoCloseable {
+    static final class BindResult {
+        final long networkHandle;
+        final boolean networkBound;
+        final String fallbackReason;
+
+        private BindResult(long networkHandle, boolean networkBound, String fallbackReason) {
+            this.networkHandle = networkHandle;
+            this.networkBound = networkBound;
+            this.fallbackReason = fallbackReason;
+        }
+
+        static BindResult bound(long networkHandle) {
+            return new BindResult(networkHandle, true, null);
+        }
+
+        static BindResult ipOnly(long networkHandle, String fallbackReason) {
+            return new BindResult(networkHandle, false, fallbackReason);
+        }
+    }
+
     interface NetworkBinder {
-        /** Returns the Android Network handle (or 0 for IP-only interfaces); throws IOException if binding fails. */
-        long bind(DatagramSocket socket, String ifaceName) throws IOException;
+        /**
+         * Pins socket to ifaceName's Android Network and returns its binding outcome; throws IOException
+         * on transient/unrecoverable bind errors. On OS-enforced EPERM (e.g. active VPN), may return
+         * BindResult.ipOnly(networkHandle, reason) so the already-bound IPv4 channel stays operational
+         * under its real topology handle without retry storms.
+         */
+        BindResult bind(DatagramSocket socket, String ifaceName) throws IOException;
         /** Returns current Android Network handle for ifaceName (or 0 if IP-only). */
         long handleFor(String ifaceName);
+    }
+
+    /** Pure-Java fallback check for EPERM bind rejections when platform ErrnoException is unavailable. */
+    static boolean hasEpermMessage(Throwable error) {
+        Throwable cur = error;
+        for (int depth = 0; cur != null && depth < 8; depth++, cur = cur.getCause()) {
+            String msg = cur.getMessage();
+            if (msg != null && (msg.contains("EPERM") || msg.contains("Operation not permitted"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Exact local route identity: interface + IPv4 + Android Network handle. */
@@ -80,25 +117,32 @@ final class BridgeTransport implements AutoCloseable {
         final List<BridgeNetwork.Active> operational;
         final boolean allHealthy;
         final int topologyGeneration;
+        final String interfaceSummary;
 
-        SyncResult(List<BridgeNetwork.Active> operational, boolean allHealthy, int topologyGeneration) {
+        SyncResult(List<BridgeNetwork.Active> operational, boolean allHealthy, int topologyGeneration, String interfaceSummary) {
             this.operational = operational;
             this.allHealthy = allHealthy;
             this.topologyGeneration = topologyGeneration;
+            this.interfaceSummary = interfaceSummary;
         }
     }
 
     private static final class BoundChannel {
         final RouteId route;
-        final BridgeNetwork.Active iface;
+        BridgeNetwork.Active iface;
         final DatagramChannel channel;
         final SelectionKey key;
+        boolean networkBound;
+        String fallbackReason;
 
-        BoundChannel(RouteId route, BridgeNetwork.Active iface, DatagramChannel channel, SelectionKey key) {
+        BoundChannel(RouteId route, BridgeNetwork.Active iface, DatagramChannel channel, SelectionKey key,
+                     boolean networkBound, String fallbackReason) {
             this.route = route;
             this.iface = iface;
             this.channel = channel;
             this.key = key;
+            this.networkBound = networkBound;
+            this.fallbackReason = fallbackReason;
         }
 
         void close() {
@@ -128,6 +172,7 @@ final class BridgeTransport implements AutoCloseable {
     private int topologyGeneration;
     private boolean needsWildcardReplace;
     private boolean needsSync;
+    private boolean hasCancelledKeys;
     private boolean closed;
 
     BridgeTransport(int port, String multicastHost, NetworkBinder binder, Consumer<String> log) throws IOException {
@@ -157,8 +202,16 @@ final class BridgeTransport implements AutoCloseable {
         return !connected || incomingRoute.equals(currentRoute);
     }
 
+    private void flushCancelledKeys() {
+        if (hasCancelledKeys && !closed && selector.isOpen()) {
+            hasCancelledKeys = false;
+            try { selector.selectNow(); } catch (IOException ignored) {}
+        }
+    }
+
     private void openWildcard() throws IOException {
         closeWildcard();
+        flushCancelledKeys();
         DatagramChannel ch = DatagramChannel.open(StandardProtocolFamily.INET);
         try {
             ch.configureBlocking(false);
@@ -185,7 +238,7 @@ final class BridgeTransport implements AutoCloseable {
         }
         multicastKeys.clear();
         joinedSignatures.clear();
-        if (wildcardKey != null) { wildcardKey.cancel(); wildcardKey = null; }
+        if (wildcardKey != null) { wildcardKey.cancel(); wildcardKey = null; hasCancelledKeys = true; }
         if (wildcard != null) {
             try { wildcard.close(); } catch (IOException ignored) {}
             wildcard = null;
@@ -220,7 +273,7 @@ final class BridgeTransport implements AutoCloseable {
     }
 
     SyncResult sync(List<BridgeNetwork.Active> interfaces, boolean forceRejoin) {
-        if (closed) return new SyncResult(Collections.emptyList(), false, topologyGeneration);
+        if (closed) return new SyncResult(Collections.emptyList(), false, topologyGeneration, "none");
         needsSync = false;
         boolean allHealthy = true;
         if (needsWildcardReplace || wildcard == null || !wildcard.isOpen()) {
@@ -240,26 +293,26 @@ final class BridgeTransport implements AutoCloseable {
             discoveredInterfaces = Collections.emptyList();
             activeRoutes = Collections.emptyMap();
             closeAllBound();
+            flushCancelledKeys();
             for (MembershipKey key : multicastKeys.values()) {
                 try { key.drop(); } catch (RuntimeException ignored) {}
             }
             multicastKeys.clear();
             joinedSignatures.clear();
-            return new SyncResult(Collections.emptyList(), false, topologyGeneration);
+            return new SyncResult(Collections.emptyList(), false, topologyGeneration, "none");
         }
         discoveredInterfaces = new ArrayList<>(interfaces);
 
+        // Snapshot Android Network handles once so multicast sync, stale-channel retirement,
+        // and channel creation all reconcile against one consistent topology view.
+        long[] snappedHandles = new long[interfaces.size()];
         Map<String, RouteId> desiredRoutes = new LinkedHashMap<>();
-        for (BridgeNetwork.Active active : interfaces) {
-            RouteId route = new RouteId(active.name, active.ipv4, handleFor(active.name));
+        for (int i = 0; i < interfaces.size(); i++) {
+            BridgeNetwork.Active active = interfaces.get(i);
+            long handle = handleFor(active.name);
+            snappedHandles[i] = handle;
+            RouteId route = new RouteId(active.name, active.ipv4, handle);
             desiredRoutes.put(route.key(), route);
-        }
-        // Bump topology generation whenever any previously active route disappeared or changed network handle.
-        for (String previousKey : activeRoutes.keySet()) {
-            if (!desiredRoutes.containsKey(previousKey)) {
-                topologyGeneration++;
-                break;
-            }
         }
 
         // 1. Sync per-interface multicast memberships without dropping healthy ones.
@@ -274,9 +327,10 @@ final class BridgeTransport implements AutoCloseable {
             }
         }
         if (multicastGroup != null && wildcard != null && wildcard.isOpen()) {
-            for (BridgeNetwork.Active active : interfaces) {
+            for (int i = 0; i < interfaces.size(); i++) {
+                BridgeNetwork.Active active = interfaces.get(i);
                 if (active.iface == null) continue;
-                String sig = active.ipv4 + "|" + handleFor(active.name);
+                String sig = active.ipv4 + "|" + snappedHandles[i];
                 MembershipKey existing = multicastKeys.get(active.name);
                 if (!forceRejoin && existing != null && existing.isValid() && sig.equals(joinedSignatures.get(active.name))) {
                     continue;
@@ -302,21 +356,67 @@ final class BridgeTransport implements AutoCloseable {
         for (Iterator<Map.Entry<String, BoundChannel>> it = boundChannels.entrySet().iterator(); it.hasNext();) {
             Map.Entry<String, BoundChannel> entry = it.next();
             BoundChannel bound = entry.getValue();
-            if (!desiredRoutes.containsKey(entry.getKey()) || !bound.channel.isOpen() || !bound.key.isValid()) {
+            boolean overlapInvalidatesFallback = bound.fallbackReason != null
+                    && BridgeNetwork.hasOverlappingSubnet(interfaces, bound.iface);
+            if (!desiredRoutes.containsKey(entry.getKey()) || !bound.channel.isOpen()
+                    || !bound.key.isValid() || overlapInvalidatesFallback) {
                 bound.close();
                 it.remove();
+                hasCancelledKeys = true;
             }
         }
+        flushCancelledKeys();
+
         List<BridgeNetwork.Active> operational = new ArrayList<>(interfaces.size());
         Map<String, RouteId> nextActiveRoutes = new LinkedHashMap<>();
-        for (BridgeNetwork.Active active : interfaces) {
-            long handle = handleFor(active.name);
+        StringBuilder summary = new StringBuilder();
+        for (int i = 0; i < interfaces.size(); i++) {
+            BridgeNetwork.Active active = interfaces.get(i);
+            long handle = snappedHandles[i];
+            boolean overlapping = BridgeNetwork.hasOverlappingSubnet(interfaces, active);
             RouteId route = new RouteId(active.name, active.ipv4, handle);
             BoundChannel existing = boundChannels.get(route.key());
             if (existing != null && existing.channel.isOpen() && existing.key.isValid()) {
-                operational.add(active);
-                nextActiveRoutes.put(route.key(), route);
-                continue;
+                // Refresh interface metadata (e.g. prefixLength changes) without reopening the socket.
+                existing.iface = active;
+                if (existing.fallbackReason != null && binder != null) {
+                    // Opportunistically upgrade an EPERM fallback channel in place when the restriction clears
+                    // (e.g. VPN turned off on an unchanged WLAN handle) without disrupting live sessions.
+                    try {
+                        BindResult probe = binder.bind(existing.channel.socket(), active.name);
+                        if (probe == null) throw new IOException("NetworkBinder returned null for " + active.name);
+                        if (probe.networkHandle != existing.route.networkHandle) {
+                            // Underlying Network handle changed mid-sync: retire old socket and recreate below.
+                            existing.close();
+                            boundChannels.remove(route.key());
+                            hasCancelledKeys = true;
+                            flushCancelledKeys();
+                            existing = null;
+                        } else if (probe.networkBound) {
+                            existing.networkBound = true;
+                            existing.fallbackReason = null;
+                            log.accept("IFACE_NETWORK_BIND_RESTORED ip=" + active.ipv4 + " iface=" + active.name
+                                    + " handle=" + existing.route.networkHandle);
+                        } else if (probe.fallbackReason != null) {
+                            existing.fallbackReason = probe.fallbackReason;
+                        }
+                    } catch (IOException | RuntimeException e) {
+                        existing.close();
+                        boundChannels.remove(route.key());
+                        hasCancelledKeys = true;
+                        flushCancelledKeys();
+                        allHealthy = false;
+                        needsSync = true;
+                        log.accept("IFACE_SOCKET_BIND_FAILED ip=" + active.ipv4 + " iface=" + active.name + " " + e);
+                        continue;
+                    }
+                }
+                if (existing != null) {
+                    operational.add(active);
+                    nextActiveRoutes.put(route.key(), route);
+                    appendSummary(summary, active.name, existing.fallbackReason != null);
+                    continue;
+                }
             }
             DatagramChannel ch = null;
             try {
@@ -324,12 +424,31 @@ final class BridgeTransport implements AutoCloseable {
                 ch.configureBlocking(false);
                 ch.setOption(StandardSocketOptions.SO_REUSEADDR, true);
                 ch.bind(new InetSocketAddress(InetAddress.getByName(active.ipv4), localPort()));
-                long boundHandle = binder == null ? 0L : binder.bind(ch.socket(), active.name);
-                RouteId finalRoute = new RouteId(active.name, active.ipv4, boundHandle);
+                BindResult bound;
+                if (binder == null) {
+                    bound = BindResult.ipOnly(0L, null);
+                } else {
+                    bound = binder.bind(ch.socket(), active.name);
+                    if (bound == null) throw new IOException("NetworkBinder returned null for " + active.name);
+                }
+                if (bound.fallbackReason != null && overlapping) {
+                    throw new IOException("Refusing unpinned IP-only fallback on overlapping LAN subnet (" + bound.fallbackReason + ")");
+                }
+                RouteId finalRoute = new RouteId(active.name, active.ipv4, bound.networkHandle);
                 SelectionKey key = ch.register(selector, SelectionKey.OP_READ, finalRoute);
-                boundChannels.put(finalRoute.key(), new BoundChannel(finalRoute, active, ch, key));
+                BoundChannel replaced = boundChannels.put(finalRoute.key(),
+                        new BoundChannel(finalRoute, active, ch, key, bound.networkBound, bound.fallbackReason));
+                if (replaced != null) {
+                    replaced.close();
+                    hasCancelledKeys = true;
+                }
+                if (bound.fallbackReason != null) {
+                    log.accept("IFACE_NETWORK_BIND_FALLBACK ip=" + active.ipv4 + " iface=" + active.name
+                            + " handle=" + finalRoute.networkHandle + " " + bound.fallbackReason);
+                }
                 operational.add(active);
                 nextActiveRoutes.put(finalRoute.key(), finalRoute);
+                appendSummary(summary, active.name, bound.fallbackReason != null);
                 ch = null;
             } catch (IOException | RuntimeException e) {
                 allHealthy = false;
@@ -339,8 +458,31 @@ final class BridgeTransport implements AutoCloseable {
                 if (ch != null) try { ch.close(); } catch (IOException ignored) {}
             }
         }
+        // Retire any socket absent from the final operational set (e.g. handle raced mid-sync).
+        for (Iterator<Map.Entry<String, BoundChannel>> it = boundChannels.entrySet().iterator(); it.hasNext();) {
+            Map.Entry<String, BoundChannel> entry = it.next();
+            if (!nextActiveRoutes.containsKey(entry.getKey())) {
+                entry.getValue().close();
+                it.remove();
+                hasCancelledKeys = true;
+            }
+        }
+        flushCancelledKeys();
+        // Bump topology generation whenever any previously active route disappeared or changed handle.
+        for (String previousKey : activeRoutes.keySet()) {
+            if (!nextActiveRoutes.containsKey(previousKey)) {
+                topologyGeneration++;
+                break;
+            }
+        }
         activeRoutes = nextActiveRoutes;
-        return new SyncResult(operational, allHealthy, topologyGeneration);
+        return new SyncResult(operational, allHealthy, topologyGeneration, summary.length() == 0 ? "none" : summary.toString());
+    }
+
+    private static void appendSummary(StringBuilder out, String ifaceName, boolean ipOnlyFallback) {
+        if (out.length() > 0) out.append(',');
+        out.append(ifaceName);
+        if (ipOnlyFallback) out.append("(ip-only)");
     }
 
     /** Single-wait poll across wildcard and every bound interface channel, with bounded per-channel drain. */
@@ -354,12 +496,13 @@ final class BridgeTransport implements AutoCloseable {
             log.accept("UDP_RECEIVE_FAILED selector " + e);
             return Collections.emptyList();
         }
-        if (ready == 0) return Collections.emptyList();
+        if (ready == 0 && selector.selectedKeys().isEmpty()) return Collections.emptyList();
+        // Snapshot and clear selectedKeys before processing so closing a faulted channel
+        // cannot invalidate a live iterator.
+        List<SelectionKey> readyKeys = new ArrayList<>(selector.selectedKeys());
+        selector.selectedKeys().clear();
         List<Inbound> packets = Collections.emptyList();
-        Iterator<SelectionKey> it = selector.selectedKeys().iterator();
-        while (it.hasNext()) {
-            SelectionKey key = it.next();
-            it.remove();
+        for (SelectionKey key : readyKeys) {
             if (!key.isValid() || !key.isReadable()) continue;
             DatagramChannel ch = (DatagramChannel) key.channel();
             Object attachment = key.attachment();
@@ -376,7 +519,10 @@ final class BridgeTransport implements AutoCloseable {
                     } else if (attachment instanceof RouteId) {
                         RouteId failedRoute = (RouteId) attachment;
                         BoundChannel broken = boundChannels.remove(failedRoute.key());
-                        if (broken != null) broken.close();
+                        if (broken != null) {
+                            broken.close();
+                            hasCancelledKeys = true;
+                        }
                         Map<String, RouteId> remaining = new LinkedHashMap<>(activeRoutes);
                         if (remaining.remove(failedRoute.key()) != null) {
                             activeRoutes = remaining;
@@ -446,7 +592,7 @@ final class BridgeTransport implements AutoCloseable {
         String remoteHost = target.getAddress() != null ? target.getAddress().getHostAddress() : target.getHostString();
         int sent = 0;
         for (BoundChannel bound : boundChannels.values()) {
-            if (!bound.channel.isOpen()) continue;
+            if (!bound.channel.isOpen() || !activeRoutes.containsKey(bound.route.key())) continue;
             if (!BridgeNetwork.sameSubnet(bound.iface.ipv4, bound.iface.prefixLength, remoteHost)) continue;
             try {
                 int written = bound.channel.send(ByteBuffer.wrap(advert), target);
@@ -473,6 +619,7 @@ final class BridgeTransport implements AutoCloseable {
     }
 
     private void closeAllBound() {
+        if (!boundChannels.isEmpty()) hasCancelledKeys = true;
         for (BoundChannel bound : boundChannels.values()) bound.close();
         boundChannels.clear();
     }

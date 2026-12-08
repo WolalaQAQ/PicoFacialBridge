@@ -61,17 +61,34 @@ public final class BridgeTransportTest {
         List<String> logs = new ArrayList<>();
         AtomicInteger bindCalls = new AtomicInteger();
         AtomicBoolean failBind = new AtomicBoolean(false);
+        AtomicBoolean returnNullResult = new AtomicBoolean(false);
+        AtomicBoolean epermFallback = new AtomicBoolean(false);
         AtomicBoolean failSecondary = new AtomicBoolean(false);
         AtomicLong networkHandle = new AtomicLong(101L);
+        AtomicLong midSyncBindHandle = new AtomicLong(0L);
         final String syntheticSecondary = "bridge_test_secondary0";
         BridgeTransport.NetworkBinder binder = new BridgeTransport.NetworkBinder() {
-            @Override public long bind(DatagramSocket sock, String ifaceName) throws IOException {
+            @Override public BridgeTransport.BindResult bind(DatagramSocket sock, String ifaceName) throws IOException {
                 bindCalls.incrementAndGet();
+                if (returnNullResult.get()) return null;
                 if (failBind.get()) throw new IOException("Simulated Network.bindSocket failure");
                 if (failSecondary.get() && syntheticSecondary.equals(ifaceName)) {
                     throw new IOException("Simulated secondary bind failure");
                 }
-                return syntheticSecondary.equals(ifaceName) ? 202L : networkHandle.get();
+                long handle = syntheticSecondary.equals(ifaceName) ? 202L : networkHandle.get();
+                if (!syntheticSecondary.equals(ifaceName) && midSyncBindHandle.get() != 0L) {
+                    handle = midSyncBindHandle.getAndSet(0L);
+                    networkHandle.set(handle);
+                }
+                if (epermFallback.get() && !syntheticSecondary.equals(ifaceName)) {
+                    java.net.SocketException err = new java.net.SocketException(
+                            "Binding socket to network " + handle + " failed: EPERM (Operation not permitted)");
+                    if (BridgeTransport.hasEpermMessage(err)) {
+                        return BridgeTransport.BindResult.ipOnly(handle, "vpn=true error=" + err);
+                    }
+                    throw err;
+                }
+                return BridgeTransport.BindResult.bound(handle);
             }
             @Override public long handleFor(String ifaceName) {
                 return syntheticSecondary.equals(ifaceName) ? 202L : networkHandle.get();
@@ -223,6 +240,114 @@ public final class BridgeTransportTest {
             BridgeTransport.SyncResult lost = transport.sync(Collections.emptyList(), true);
             check(lost.operational.isEmpty() && !transport.hasOperationalRoutes() && !transport.hasRoute(roamedSameIpRoute),
                     "Complete route loss empties operational list and invalidates all routes");
+
+            // 7b. EPERM fallback keeps IP-bound channel operational without periodic churn, and still invalidates on roam
+            check(BridgeTransport.hasEpermMessage(new java.net.SocketException(
+                            "Binding socket to network 101 failed: EPERM (Operation not permitted)")),
+                    "hasEpermMessage detects EPERM SocketException");
+            check(BridgeTransport.hasEpermMessage(new IOException("outer", new IOException("Operation not permitted"))),
+                    "hasEpermMessage walks cause chain");
+            check(!BridgeTransport.hasEpermMessage(new java.net.SocketException(
+                            "Binding socket to network 101 failed: ENONET (Machine is not on the network)")),
+                    "hasEpermMessage rejects ENONET");
+            check(!BridgeTransport.hasEpermMessage(null), "hasEpermMessage handles null");
+
+            networkHandle.set(103L);
+            epermFallback.set(true);
+            int callsBeforeFallback = bindCalls.get();
+            long fallbackLogsBefore = logs.stream().filter(l -> l.startsWith("IFACE_NETWORK_BIND_FALLBACK")).count();
+            BridgeTransport.SyncResult fallbackSync = transport.sync(Collections.singletonList(loopback), true);
+            check(fallbackSync.allHealthy && fallbackSync.operational.size() == 1
+                            && transport.hasOperationalRoutes() && !transport.needsSync(),
+                    "EPERM fallback keeps route operational and avoids retry storm");
+            check("lo0(ip-only)".equals(fallbackSync.interfaceSummary),
+                    "EPERM fallback annotates interface summary as ip-only");
+            check(bindCalls.get() == callsBeforeFallback + 1, "Binder called once for fallback channel");
+            check(logs.stream().filter(l -> l.startsWith("IFACE_NETWORK_BIND_FALLBACK")).count() == fallbackLogsBefore + 1,
+                    "Fallback warning logged once on channel creation");
+
+            // Periodic reconcile on same handle keeps fallback route stable without topology churn or duplicate fallback logs
+            int genBeforeReconcile = fallbackSync.topologyGeneration;
+            BridgeTransport.SyncResult reconciled = transport.sync(Collections.singletonList(loopback), false);
+            check(reconciled.allHealthy && reconciled.topologyGeneration == genBeforeReconcile
+                            && "lo0(ip-only)".equals(reconciled.interfaceSummary),
+                    "Periodic reconcile keeps fallback route stable without topology churn");
+            check(logs.stream().filter(l -> l.startsWith("IFACE_NETWORK_BIND_FALLBACK")).count() == fallbackLogsBefore + 1,
+                    "Periodic reconcile does not duplicate fallback warning");
+
+            // Live UDP roundtrip works on IP-only fallback channel
+            client.send(new DatagramPacket(discover, discover.length, InetAddress.getByName("127.0.0.1"), fixedPort));
+            List<BridgeTransport.Inbound> fallbackInbound = transport.poll(500);
+            check(fallbackInbound.size() == 1 && fallbackInbound.get(0).route.isPinned()
+                            && fallbackInbound.get(0).route.networkHandle == 103L,
+                    "Fallback channel receives pinned inbound with real topology handle");
+            BridgeTransport.RouteId fallbackRoute = fallbackInbound.get(0).route;
+            transport.send(fallbackRoute, reply, fallbackInbound.get(0).sender);
+            DatagramPacket fallbackResp = new DatagramPacket(buf, buf.length);
+            client.receive(fallbackResp);
+            check("127.0.0.1".equals(fallbackResp.getAddress().getHostAddress()) && fallbackResp.getPort() == fixedPort,
+                    "Fallback channel replies from bound IP and port");
+
+            // Same-handle recovery (VPN turned off without handle change) upgrades in place without evicting peer
+            long restoredLogsBefore = logs.stream().filter(l -> l.startsWith("IFACE_NETWORK_BIND_RESTORED")).count();
+            epermFallback.set(false);
+            BridgeTransport.SyncResult sameHandleUpgraded = transport.sync(Collections.singletonList(loopback), false);
+            check(sameHandleUpgraded.allHealthy && sameHandleUpgraded.topologyGeneration == genBeforeReconcile
+                            && "lo0".equals(sameHandleUpgraded.interfaceSummary),
+                    "Same-handle recovery upgrades fallback channel in place without topology churn");
+            check(transport.hasRoute(fallbackRoute), "Same-handle recovery keeps existing pinned route active");
+            check(logs.stream().filter(l -> l.startsWith("IFACE_NETWORK_BIND_RESTORED")).count() == restoredLogsBefore + 1,
+                    "Same-handle recovery logs IFACE_NETWORK_BIND_RESTORED");
+            int callsAfterUpgrade = bindCalls.get();
+            BridgeTransport.SyncResult postUpgradeReconcile = transport.sync(Collections.singletonList(loopback), false);
+            check(postUpgradeReconcile.allHealthy && bindCalls.get() == callsAfterUpgrade,
+                    "Routine reconcile stops probing binder once channel is network-bound");
+
+            // Prefix-only change (/8 -> /24) refreshes discovery subnet matching without reopening socket
+            BridgeNetwork.Active narrowedLoopback = new BridgeNetwork.Active("lo0", "127.0.0.1", 24, false, null);
+            BridgeTransport.SyncResult narrowed = transport.sync(Collections.singletonList(narrowedLoopback), false);
+            check(narrowed.allHealthy && narrowed.topologyGeneration == genBeforeReconcile
+                            && bindCalls.get() == callsAfterUpgrade,
+                    "Prefix-only change reuses existing socket without churn");
+            check(transport.sendMatchingSubnetDiscovery(
+                            new InetSocketAddress(InetAddress.getByName("127.0.1.5"), 54321), reply) == 0,
+                    "Discovery respects narrowed /24 prefix instead of stale /8");
+
+            // Mid-sync handle race: handle changes inside bind() -> retired socket is pruned and topology bumps
+            int genBeforeMidRace = narrowed.topologyGeneration;
+            networkHandle.set(104L);
+            midSyncBindHandle.set(105L);
+            BridgeTransport.SyncResult midRace = transport.sync(Collections.singletonList(loopback), false);
+            check(midRace.allHealthy && midRace.topologyGeneration > genBeforeMidRace,
+                    "Mid-sync handle change advances topology generation");
+            check(!transport.hasRoute(fallbackRoute) && !transport.hasRoute(new BridgeTransport.RouteId("lo0", "127.0.0.1", 104L))
+                            && transport.hasRoute(new BridgeTransport.RouteId("lo0", "127.0.0.1", 105L)),
+                    "Only final handle 105 remains active after mid-sync handle race");
+            check(transport.sendMatchingSubnetDiscovery(fallbackInbound.get(0).sender, reply) == 1,
+                    "Retired socket from mid-sync handle race does not emit duplicate discovery replies");
+            DatagramPacket raceResp = new DatagramPacket(buf, buf.length);
+            client.receive(raceResp);
+
+            // Overlapping-subnet multi-LAN refuses EPERM fallback (preserves cross-LAN isolation)
+            networkHandle.set(106L);
+            epermFallback.set(true);
+            BridgeNetwork.Active overlappingPeerIface = new BridgeNetwork.Active(
+                    syntheticSecondary, "127.0.0.2", 8, false, null);
+            failSecondary.set(true);
+            BridgeTransport.SyncResult refusedOverlap = transport.sync(
+                    Arrays.asList(loopback, overlappingPeerIface), false);
+            check(!refusedOverlap.allHealthy && refusedOverlap.operational.isEmpty() && !transport.hasOperationalRoutes(),
+                    "EPERM fallback is refused when another physical LAN candidate has an overlapping subnet");
+            failSecondary.set(false);
+            epermFallback.set(false);
+
+            // Non-null binder returning null BindResult fails closed
+            networkHandle.set(107L);
+            returnNullResult.set(true);
+            BridgeTransport.SyncResult nullBound = transport.sync(Collections.singletonList(loopback), false);
+            check(!nullBound.allHealthy && nullBound.operational.isEmpty() && !transport.hasOperationalRoutes(),
+                    "Null BindResult from non-null binder fails closed");
+            returnNullResult.set(false);
         }
 
         // 8. Real multicast ingress recovery after wildcard replacement + physical-candidate ambiguity check

@@ -112,6 +112,12 @@ public final class BridgeNetworkTest {
         BridgeNetwork.Active uniqueIn16 = BridgeNetwork.matchUniqueSubnet(overlappingPrefixDual, "192.168.2.50");
         check(uniqueIn16 != null && uniqueIn16.name.equals("eth0"),
                 "Non-overlapping 192.168.2.50 uniquely matches /16 Ethernet");
+        check(BridgeNetwork.subnetsOverlap("192.168.1.10", 24, "192.168.2.20", 16), "/24 inside /16 overlaps");
+        check(!BridgeNetwork.subnetsOverlap("192.168.1.10", 24, "192.168.2.20", 24), "Disjoint /24 subnets do not overlap");
+        check(BridgeNetwork.hasOverlappingSubnet(overlappingPrefixDual, overlappingPrefixDual.get(0)),
+                "Overlapping dual interfaces flagged");
+        check(!BridgeNetwork.hasOverlappingSubnet(wifiPlusLinkLocalEth, wifiPlusLinkLocalEth.get(0)),
+                "Disjoint Wi-Fi and link-local Ethernet not flagged as overlapping");
 
         // Clean endpoint formatting without leading slash
         InetSocketAddress peer = new InetSocketAddress(InetAddress.getByName("192.168.1.100"), 9030);

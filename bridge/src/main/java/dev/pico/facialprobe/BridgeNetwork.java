@@ -183,6 +183,23 @@ final class BridgeNetwork {
         return (a & mask) == (b & mask);
     }
 
+    /** Returns true if two IPv4 CIDR ranges overlap (one contains the other or they are identical). */
+    static boolean subnetsOverlap(String ipv4A, int prefixA, String ipv4B, int prefixB) {
+        int minPrefix = Math.min(Math.max(1, Math.min(32, prefixA)), Math.max(1, Math.min(32, prefixB)));
+        return sameSubnet(ipv4A, minPrefix, ipv4B);
+    }
+
+    /** Returns true if any other active candidate shares an overlapping IPv4 subnet with target. */
+    static boolean hasOverlappingSubnet(List<Active> active, Active target) {
+        if (active == null || target == null || active.size() <= 1) return false;
+        for (Active other : active) {
+            if (other == target) continue;
+            if (other.name.equals(target.name) && other.ipv4.equals(target.ipv4)) continue;
+            if (subnetsOverlap(other.ipv4, other.prefixLength, target.ipv4, target.prefixLength)) return true;
+        }
+        return false;
+    }
+
     /**
      * Picks the sole active LAN interface whose subnet contains remoteIpv4.
      * For wildcard multicast ingress, ANY two matching subnets (even with different prefix lengths

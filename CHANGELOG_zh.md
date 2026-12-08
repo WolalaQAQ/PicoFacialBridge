@@ -2,6 +2,21 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## [0.8.3] - 2026-12-08
+
+### 修复
+- **修复 Android 10 上 `Network.bindSocket()` 报 `EPERM` 导致零发包**：
+  - 在清单中补齐 `normal` 权限 `android.permission.CHANGE_NETWORK_STATE`，解决非前台/次物理网口在 Android 10 `netd` 上因 `Required permission: NETWORK` 被拒绝绑定的问题。
+  - 当系统仍以 `EPERM` 拒绝 `Network.bindSocket()`（例如头显运行 Virtual Hosts 或开启局域网放行的 VPN/代理类 `VpnService` 拦截底层物理网口绑定）时，`BridgeTransport` 不再丢弃已绑定本地 IPv4 的通道并每 3 秒死循环重试，而是保留该通道以 IP-only 模式工作（日志标注 `interfaces=wlan0(ip-only)`）并沿用真实的 Android `Network` 拓扑句柄以维持漫游识别。
+  - 每条降级路由仅记录一次 `IFACE_NETWORK_BIND_FALLBACK`（附带 `vpn=true/false` 诊断上下文）；当 VPN 关闭或限制解除后，周期对账会在现有通道上原地自动恢复 `Network.bindSocket()`（记录 `IFACE_NETWORK_BIND_RESTORED`）且不中断已有会话；在多物理网口子网重叠场景下仍严格拒绝降级，保持跨局域网路由隔离。
+- **Selector 生命周期与拓扑对账加固**：
+  - `BridgeTransport.poll()` 遍历前先对 `selectedKeys()` 做快照清空，取消键刷新统一延后至 `sync()` 执行，避免通配符通道故障恢复时引发并发修改异常或残留未释放的旧 socket。
+  - `sync()` 改为单次快照接口句柄，清理不在最终活跃集合中的旧 socket，为 `sendMatchingSubnetDiscovery()` 增加活跃路由校验，复用通道时原地刷新子网前缀长度，并对非空 `NetworkBinder` 返回 `null` 改为 fail-closed。
+
+### 注意事项
+- `versionCode` 为 14。与现有 `UnifiedPicoModule` 及独立视线客户端完全协议兼容，沿用固定正式签名密钥，可从 `v0.8.0`–`v0.8.2` 直接覆盖升级并保留已有偏好。
+- 若头显上的 VPN 将局域网段一并全局接管进 `tun0` 且未开启局域网绕过，免 Root 应用无法绕过 `netd`，仍需在对应 VPN 应用的分应用代理中排除 PicoFacialBridge 或开启局域网放行。
+
 ## [0.8.2] - 2026-12-06
 
 ### 新增

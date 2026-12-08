@@ -20,6 +20,8 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.system.ErrnoException;
+import android.system.OsConstants;
 import java.io.IOException;
 import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
@@ -250,6 +252,30 @@ public final class BridgeService extends Service {
         } catch (RuntimeException ignored) {}
     }
 
+    private static boolean hasActiveVpn(ConnectivityManager connectivity) {
+        if (connectivity == null) return false;
+        try {
+            @SuppressWarnings("deprecation")
+            Network[] all = connectivity.getAllNetworks();
+            if (all == null) return false;
+            for (Network net : all) {
+                NetworkCapabilities caps = connectivity.getNetworkCapabilities(net);
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return true;
+            }
+        } catch (RuntimeException ignored) {}
+        return false;
+    }
+
+    static boolean isBindPermissionDenied(Throwable error) {
+        Throwable cur = error;
+        for (int depth = 0; cur != null && depth < 8; depth++, cur = cur.getCause()) {
+            if (cur instanceof ErrnoException && ((ErrnoException) cur).errno == OsConstants.EPERM) {
+                return true;
+            }
+        }
+        return BridgeTransport.hasEpermMessage(error);
+    }
+
     private boolean sendControl(BridgeTransport transport, BridgeTransport.RouteId route, byte[] payload, InetSocketAddress target,
                                 long now, long[] lastSendErrorLog, AtomicBoolean networkDirty, AtomicBoolean forceRejoin,
                                 BridgeStatusPolicy.SendFailureTracker failures) {
@@ -297,11 +323,20 @@ public final class BridgeService extends Service {
             multicast.setReferenceCounted(false); multicast.acquire();
             seedInterfaceNetworks(connectivity, ifaceNetworks, networkIfaces);
             BridgeTransport.NetworkBinder binder = new BridgeTransport.NetworkBinder() {
-                @Override public long bind(DatagramSocket sock, String ifaceName) throws IOException {
+                @Override public BridgeTransport.BindResult bind(DatagramSocket sock, String ifaceName) throws IOException {
                     Network androidNet = ifaceNetworks.get(ifaceName);
                     if (androidNet != null) {
-                        androidNet.bindSocket(sock);
-                        return androidNet.getNetworkHandle();
+                        long handle = androidNet.getNetworkHandle();
+                        try {
+                            androidNet.bindSocket(sock);
+                            return BridgeTransport.BindResult.bound(handle);
+                        } catch (IOException e) {
+                            if (isBindPermissionDenied(e)) {
+                                return BridgeTransport.BindResult.ipOnly(handle,
+                                        "vpn=" + hasActiveVpn(connectivity) + " error=" + e);
+                            }
+                            throw e;
+                        }
                     }
                     // Wi-Fi is always ConnectivityManager-managed; on a multi-network headset wait for
                     // its Network object rather than advertising an unbound channel on that interface.
@@ -310,7 +345,7 @@ public final class BridgeService extends Service {
                             && !ifaceNetworks.isEmpty()) {
                         throw new IOException("Android Network pending for " + ifaceName);
                     }
-                    return 0L;
+                    return BridgeTransport.BindResult.ipOnly(0L, null);
                 }
                 @Override public long handleFor(String ifaceName) {
                     Network androidNet = ifaceNetworks.get(ifaceName);
@@ -364,7 +399,7 @@ public final class BridgeService extends Service {
             BridgeState.packets = BridgeState.eyeFrames = BridgeState.faceFrames = 0;
             BridgeState.ringOverruns = 0;
             BridgeState.log("UDP listening " + BridgeState.address + " multicast=" + MULTICAST_HOST
-                    + " interfaces=" + BridgeNetwork.interfaceSummary(initialSync.operational));
+                    + " interfaces=" + initialSync.interfaceSummary);
             PeerProtocol peer = new PeerProtocol();
             GazeSubscription gaze = new GazeSubscription();
             GazeStatus.Link gazeLink = GazeStatus.Link.WAITING;
@@ -423,7 +458,7 @@ public final class BridgeService extends Service {
                         } else {
                             if (changed) {
                                 BridgeState.log("NETWORK_CHANGED " + nextSnap.endpoints
-                                        + " interfaces=" + BridgeNetwork.interfaceSummary(synced.operational));
+                                        + " interfaces=" + synced.interfaceSummary);
                             }
                             if (!synced.allHealthy) {
                                 networkDirty.set(true);
