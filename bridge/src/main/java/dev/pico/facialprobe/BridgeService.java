@@ -66,6 +66,9 @@ public final class BridgeService extends Service {
                 BridgeState.gazeRates.reset();
             }
             BridgeState.log("TRANSMISSION_GAZE enabled=" + transmitGaze);
+        } else if (BridgePreferences.USB_ONLY.equals(key) && wanted && working) {
+            // The worker closes its listener before launch() re-reads the latest preference.
+            cancel.set(true);
         } else if (BridgePreferences.LANGUAGE.equals(key)) {
             main.post(() -> {
                 updateChannel();
@@ -204,7 +207,7 @@ public final class BridgeService extends Service {
                 main.post(() -> {
                     working = false;
                     if (destroyed) return;
-                    if (finalFailed) {
+                    if (finalFailed && !cancel.get()) {
                         wanted = false;
                         getSharedPreferences("bridge", MODE_PRIVATE).edit().putBoolean("wanted", false).apply();
                         stopForeground(true); stopSelf();
@@ -299,7 +302,8 @@ public final class BridgeService extends Service {
         for (String p : new String[]{"com.picovr.permission.EYE_TRACKING", "com.picovr.permission.FACE_TRACKING"}) {
             if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) throw new SecurityException("Grant permission in app: " + p);
         }
-        List<BridgeNetwork.Active> interfaces = BridgeNetwork.discover();
+        boolean usbOnly = BridgePreferences.usbOnly(prefs);
+        List<BridgeNetwork.Active> interfaces = usbOnly ? Collections.singletonList(BridgeNetwork.USB) : BridgeNetwork.discover();
         if (interfaces.isEmpty()) {
             BridgeState.publishServiceNetwork(BridgeNetwork.Snapshot.EMPTY);
             throw new IllegalStateException("No active LAN IPv4 interface; connect headset to Wi-Fi or Ethernet first");
@@ -307,7 +311,7 @@ public final class BridgeService extends Service {
         BridgeState.log("BEGIN uid=" + android.os.Process.myUid() + " pid=" + android.os.Process.myPid() + " no OpenXR session");
         TrackingSession session = new TrackingSession(BridgeState::log);
         BridgeTransport transport = null;
-        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        ConnectivityManager connectivity = usbOnly ? null : getSystemService(ConnectivityManager.class);
         ConnectivityManager.NetworkCallback networkCallback = null;
         final Map<String, Network> ifaceNetworks = new ConcurrentHashMap<>();
         final Map<Network, String> networkIfaces = new ConcurrentHashMap<>();
@@ -319,9 +323,11 @@ public final class BridgeService extends Service {
         try {
             wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PicoFacialBridge:tracking");
             wake.acquire();
-            multicast = ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE)).createMulticastLock("PicoFacialBridge:discovery");
-            multicast.setReferenceCounted(false); multicast.acquire();
-            seedInterfaceNetworks(connectivity, ifaceNetworks, networkIfaces);
+            if (!usbOnly) {
+                multicast = ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE)).createMulticastLock("PicoFacialBridge:discovery");
+                multicast.setReferenceCounted(false); multicast.acquire();
+                seedInterfaceNetworks(connectivity, ifaceNetworks, networkIfaces);
+            }
             BridgeTransport.NetworkBinder binder = new BridgeTransport.NetworkBinder() {
                 @Override public BridgeTransport.BindResult bind(DatagramSocket sock, String ifaceName) throws IOException {
                     Network androidNet = ifaceNetworks.get(ifaceName);
@@ -352,7 +358,8 @@ public final class BridgeService extends Service {
                     return androidNet != null ? androidNet.getNetworkHandle() : 0L;
                 }
             };
-            transport = new BridgeTransport(BridgeNetwork.PORT, MULTICAST_HOST, binder, BridgeState::log);
+            transport = usbOnly ? BridgeTransport.usb(BridgeNetwork.USB_PORT, BridgeState::log)
+                    : new BridgeTransport(BridgeNetwork.PORT, MULTICAST_HOST, binder, BridgeState::log);
             BridgeTransport.SyncResult initialSync = transport.sync(interfaces, true);
             BridgeState.publishServiceNetwork(BridgeNetwork.snapshot(initialSync.operational));
             if (!initialSync.allHealthy) networkDirty.set(true);
@@ -398,7 +405,7 @@ public final class BridgeService extends Service {
             BridgeState.gazeClient = ""; BridgeState.gazePackets = 0; BridgeState.gazeRates.reset();
             BridgeState.packets = BridgeState.eyeFrames = BridgeState.faceFrames = 0;
             BridgeState.ringOverruns = 0;
-            BridgeState.log("UDP listening " + BridgeState.address + " multicast=" + MULTICAST_HOST
+            BridgeState.log(usbOnly ? "TCP listening " + BridgeState.address : "UDP listening " + BridgeState.address + " multicast=" + MULTICAST_HOST
                     + " interfaces=" + initialSync.interfaceSummary);
             PeerProtocol peer = new PeerProtocol();
             GazeSubscription gaze = new GazeSubscription();
@@ -435,12 +442,12 @@ public final class BridgeService extends Service {
             BridgeStatusPolicy.ErrorKind startErrorKind = BridgeStatusPolicy.ErrorKind.NONE;
             while (!cancel.get()) {
                 long now = SystemClock.elapsedRealtime();
-                if (now >= nextPeriodicReconcile) {
+                if (!usbOnly && now >= nextPeriodicReconcile) {
                     // Reconcile USB/non-callback interfaces even when NetworkCallback is active.
                     networkDirty.set(true);
                     nextPeriodicReconcile = now + PERIODIC_NET_RECONCILE_MS;
                 }
-                if ((networkDirty.get() || transport.needsSync()) && now >= nextNetworkRefresh) {
+                if (!usbOnly && (networkDirty.get() || transport.needsSync()) && now >= nextNetworkRefresh) {
                     networkDirty.set(false);
                     boolean rejoin = forceRejoin.getAndSet(false);
                     try {
@@ -510,7 +517,7 @@ public final class BridgeService extends Service {
                 final int enhanceNoticeMask = currentMode.enhanceNoticeMask();
                 final int localSelection = rawLocalSelection & ~enhanceBlockedMask;
                 gaze.updateSelection(localGazeEnabled, SystemClock.elapsedRealtimeNanos());
-                // Single selector wait across wildcard and all per-interface channels; never add sleep while tracking is active.
+                // Process complete frames before handling a TCP disconnect from the same poll.
                 List<BridgeTransport.Inbound> inboundPackets = transport.poll(active ? 1 : 10);
                 if (!active && transport.hasNoOpenChannels() && inboundPackets.isEmpty()) SystemClock.sleep(10);
                 now = SystemClock.elapsedRealtime();
@@ -587,17 +594,28 @@ public final class BridgeService extends Service {
                 }
                 boolean gazeExpired = gaze.expire(now);
                 if (gazeExpired) { gazeLink = GazeStatus.Link.EXPIRED; nextGazeUi = 0; }
+                if (usbOnly) {
+                    transport.expireUnsubscribedStream(now, peer.subscribed() || gaze.connected());
+                    if (gazeEndpoint != null && gaze.connected() && !transport.hasRoute(gazeRoute)) {
+                        gaze.clear();
+                        gazeLink = GazeStatus.Link.FAILED; gazeError = "TCP disconnected"; nextGazeUi = 0;
+                        BridgeState.log("GAZE_ROUTE_LOST");
+                    }
+                }
                 if (gazeExpired || !gaze.connected()) {
                     gazeEndpoint = null; gazeRoute = BridgeTransport.RouteId.AMBIGUOUS; lastGazeSendMs = 0; BridgeState.gazeRates.reset();
                 }
                 BridgeState.gazeClient = gaze.connected() ? gaze.endpoint() : "";
-                if (peer.expired(now)) {
-                    finishLedger(ledger, "TIMEOUT"); ledger = null;
+                boolean streamLost = usbOnly && endpoint != null && !transport.hasRoute(peerRoute);
+                if (streamLost || peer.expired(now)) {
+                    if (!streamLost && !gaze.connected()) transport.disconnectStream();
+                    finishLedger(ledger, streamLost ? "ROUTE_LOST" : "TIMEOUT"); ledger = null;
                     peer.clear(); endpoint = null; peerRoute = BridgeTransport.RouteId.AMBIGUOUS; captureWanted = false;
                     avatarDisconnected = true; peerConnectedSince = 0;
                     sendFailures.reset(); pendingSubAckRetry = false; pendingPingRetry = false;
-                    BridgeState.client = ""; BridgeState.clientMessage = R.string.client_timeout; BridgeState.rates.reset();
-                    BridgeState.log("CLIENT_TIMEOUT");
+                    BridgeState.client = ""; BridgeState.clientMessage = streamLost ? R.string.client_none : R.string.client_timeout;
+                    BridgeState.rates.reset();
+                    BridgeState.log(streamLost ? "AVATAR_PEER_ROUTE_LOST" : "CLIENT_TIMEOUT");
                 }
                 // Attempt scheduled ping / retries BEFORE evaluating eviction, so a restored route recovers.
                 if (endpoint != null && (peer.shouldPing(now) || (pendingPingRetry && now >= nextPingRetry))) {
@@ -757,8 +775,7 @@ public final class BridgeService extends Service {
                         synchronized (transmissionLock) {
                             if (transmitGaze && localGazeEnabled && !cancel.get()) {
                                 byte[] gazePacket = gaze.next(eyes, nano);
-                                if (gazePacket != null) {
-                                    transport.send(gazeRoute, gazePacket, gazeEndpoint);
+                                if (gazePacket != null && transport.send(gazeRoute, gazePacket, gazeEndpoint, true)) {
                                     outputs.sent(gazePacket, true);
                                     lastGazeSendMs = SystemClock.elapsedRealtime();
                                     BridgeState.gazePackets++;
@@ -787,7 +804,7 @@ public final class BridgeService extends Service {
                         if (destination != null && rawLocalSelection == transmitMask
                                 && enhanceNoticeMask == BridgeState.mode.enhanceNoticeMask() && !cancel.get()) {
                             try {
-                                activeTransport.send(activePeerRoute, payload, destination);
+                                if (!activeTransport.send(activePeerRoute, payload, destination, true)) return;
                                 outputs.sent(payload, false);
                                 sendingLedger.add(payload); BridgeState.packets++;
                                 xDelivery.sent(payload, SystemClock.elapsedRealtimeNanos());

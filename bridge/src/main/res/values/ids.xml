@@ -1,5 +1,6 @@
 <resources>
     <item name="switch_eye" type="id" />
+    <item name="switch_usb" type="id" />
     <item name="switch_face" type="id" />
     <item name="eye_rate" type="id" />
     <item name="face_rate" type="id" />

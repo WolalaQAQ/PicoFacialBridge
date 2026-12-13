@@ -43,7 +43,9 @@
     <string name="detail_permission">需要眼动和面部追踪权限，请点击启动授权。</string>
     <string name="detail_permission_settings">追踪权限已被系统拒绝，请点击下方按钮前往系统设置中允许眼动与面部追踪权限。</string>
     <string name="detail_no_network">未连接局域网，请先连接 Wi-Fi 或有线网络后重试。</string>
-    <string name="detail_port_in_use">UDP 9030 端口已被占用，请关闭其他眼面捕桥接或旧版服务后重试。</string>
+    <string name="detail_port_in_use">监听端口已被占用（局域网：UDP 9030，USB：TCP 19030）。请关闭占用端口的程序后重试。</string>
+    <string name="usb_only">仅 USB（ADB）</string>
+    <string name="usb_peer">TCP 127.0.0.1:%1$d · 请在电脑端用 ADB 转发此端口</string>
     <string name="detail_unsupported">当前头显型号或 PICO OS 版本暂不支持此免 Root 接口。</string>
     <string name="detail_error">追踪出现错误，请到诊断页查看详情</string>
     <string name="detail_retry">连接失败，每 5 秒重试一次</string>
@@ -106,7 +108,7 @@
     <string name="native_flags_value">状态字 左 / 右 / 合并\n源：%1$s\nAvatar E：%2$s\n原生源时间 ns：%3$d</string>
     <string name="native_hint">眼动页的瞳孔直径为线上原值 ÷ 10，单位 mm，同时保留原值。睁眼度用 0–1，视线分量用 −1…1：头部相对坐标右／上／后为正，正前方为 −Z。有效位采用 Avatar E 包规则，普通模式的逐眼视线会被过滤；独立 gaze 始终过滤逐眼有效位，可在发送包详情核对其实际 E 包。不用估计瞳孔填补无效值。</string>
     <string name="outputs_title">发送包详情</string>
-    <string name="outputs_hint">先列源快照，未知表情槽为 NaN，未观察到的原生值会注明。后面的包段仅保留各路最近一次成功 UDP 发送，不代表当前值或 PC 已收到；历史包可能属于旧会话，请核对各包源时间和 epoch。“not sent”表示该路本轮尚未成功发包。数值保留源／编码精度，包含包头、质量与分组时钟字段；样本不写入日志。</string>
+    <string name="outputs_hint">先列源快照，未知表情槽为 NaN，未观察到的原生值会注明。后面的包段仅保留各路最近一次交给传输层发送的包，不代表当前值或 PC 已收到；历史包可能属于旧会话，请核对各包源时间和 epoch。“not sent”表示该路本轮尚无传输层接收的包。数值保留源／编码精度，包含包头、质量与分组时钟字段；样本不写入日志。</string>
     <string name="expressions_back">返回诊断</string>
     <string name="expressions_tools">监视工具</string>
     <string name="expressions_search_action">搜索</string>
@@ -174,7 +176,7 @@
     <string name="ui_enabled">已启用</string>
     <string name="ui_disabled">已关闭</string>
     <string name="ui_runtime">采集与网络</string>
-    <string name="ui_address">头显 UDP 地址</string>
+    <string name="ui_address">头显监听地址</string>
     <string name="ui_source_frames">原生眼部 / 面部帧数</string>
     <string name="ui_overruns">环形缓冲区历史溢出</string>
     <string name="ui_logs">服务日志</string>

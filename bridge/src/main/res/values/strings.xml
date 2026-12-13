@@ -43,7 +43,9 @@
     <string name="detail_permission">Eye and face tracking permissions are required. Tap Start to grant them.</string>
     <string name="detail_permission_settings">Tracking permissions were blocked by Android. Open App Settings below to allow Eye &amp; Face Tracking.</string>
     <string name="detail_no_network">No LAN connection. Connect to Wi-Fi or Ethernet and try again.</string>
-    <string name="detail_port_in_use">UDP port 9030 is already in use. Stop any other tracking bridge or legacy daemon and try again.</string>
+    <string name="detail_port_in_use">The listening port is in use (LAN: UDP 9030, USB: TCP 19030). Stop the other listener and try again.</string>
+    <string name="usb_only">USB only (ADB)</string>
+    <string name="usb_peer">TCP 127.0.0.1:%1$d · Forward this port with ADB on the PC</string>
     <string name="detail_unsupported">This headset model or PICO OS version is not supported by the rootless interface.</string>
     <string name="detail_error">Tracking error; open Diagnostics for details</string>
     <string name="detail_retry">Connection failed; retrying every 5 seconds</string>
@@ -106,7 +108,7 @@
     <string name="native_flags_value">Status L / R / Combined\nSource: %1$s\nAvatar E: %2$s\nNative sourceNs: %3$d</string>
     <string name="native_hint">Eye tab: pupil diameter is wire raw ÷ 10 in mm, with raw values also shown. Openness uses 0–1; direction components use −1…1 (head-relative right/up/back; forward is −Z). Flags follow the Avatar E encoder, including normal-mode per-eye gaze filtering. Independent gaze always filters per-eye validity; see its actual E packet in Sent packet details. No estimated pupil is substituted.</string>
     <string name="outputs_title">Sent packet details</string>
-    <string name="outputs_hint">Source snapshots are listed first; unknown expression slots use NaN and unobserved native values are labeled. The packet sections retain the last successful UDP sends, not proof of PC receipt or current values. Check each sourceNs and epoch: historical packets can belong to older sessions. “not sent” means no successful send on that route this service run. Values retain source/encoded precision, with header, quality and clock fields. Samples are not written to logs.</string>
+    <string name="outputs_hint">Source snapshots are listed first; unknown expression slots use NaN and unobserved native values are labeled. The packet sections retain the last packets accepted for sending, not proof of PC receipt or current values. Check each sourceNs and epoch: historical packets can belong to older sessions. “not sent” means no packet accepted on that route this service run. Values retain source/encoded precision, with header, quality and clock fields. Samples are not written to logs.</string>
     <string name="expressions_back">Back to diagnostics</string>
     <string name="expressions_tools">Inspector tools</string>
     <string name="expressions_search_action">Search</string>
@@ -174,7 +176,7 @@
     <string name="ui_enabled">Enabled</string>
     <string name="ui_disabled">Disabled</string>
     <string name="ui_runtime">Capture &amp; network</string>
-    <string name="ui_address">Headset UDP endpoint</string>
+    <string name="ui_address">Headset endpoint</string>
     <string name="ui_source_frames">Native eye / face frames</string>
     <string name="ui_overruns">Ring history overruns</string>
     <string name="ui_logs">Service logs</string>

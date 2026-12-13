@@ -16,6 +16,8 @@ import java.util.Locale;
 /** Active LAN IPv4 interface selection (Wi-Fi, USB-Ethernet, USB tethering), subnet matching, and endpoint formatting. */
 final class BridgeNetwork {
     static final int PORT = 9030;
+    static final int USB_PORT = 19030;
+    static final Active USB = new Active("USB", "127.0.0.1", 8, false, null);
     private static final String[] IGNORED_PREFIXES = {
             "lo", "tun", "tap", "ppp", "rmnet", "ccmni", "dummy", "p2p", "sit", "ip6tnl",
             "v4-", "clat", "wg", "tailscale", "zt", "utun", "ipsec", "veth", "docker", "br-", "virbr"
@@ -230,7 +232,8 @@ final class BridgeNetwork {
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < active.size(); i++) {
             if (i > 0) out.append(" · ");
-            out.append(active.get(i).ipv4).append(':').append(PORT);
+            Active route = active.get(i);
+            out.append(route.ipv4).append(':').append(route == USB ? USB_PORT : PORT);
             if (active.size() > 1) out.append(" (").append(active.get(i).name).append(')');
         }
         return out.toString();

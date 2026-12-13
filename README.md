@@ -39,8 +39,8 @@ flowchart LR
         Gaze["Standalone Gaze Client"]
     end
 
-    Bridge -->|"UDP 9030 · BridgeSplit"| Module
-    Bridge -->|"UDP 9030 · Native Gaze"| Gaze
+    Bridge -->|"LAN UDP 9030 or USB TCP 19030 · BridgeSplit"| Module
+    Bridge -->|"LAN UDP 9030 · Native Gaze"| Gaze
 ```
 
 > [!IMPORTANT]
@@ -58,7 +58,7 @@ Verified on **PICO 4 Pro** running **PICO OS 5.13.7** (Android 10 / API 29, `arm
 | **Firmware** | PICO OS 5.13.7 (depends on PICO's internal tracking service and shared-memory layout) |
 | **PC (Avatar tracking)** | Windows with VRCFaceTracking and [UnifiedPicoModule](https://github.com/WolalaQAQ/UnifiedPicoModule) |
 | **PC (Standalone gaze)** | Any client implementing the [gaze subscription protocol](GAZE-PROTOCOL.md) |
-| **Network** | Headset and PC on the same trusted LAN (Wi-Fi or USB-Ethernet) with **UDP 9030** reachable |
+| **Network** | Trusted LAN with **UDP 9030** reachable (default), or a USB data cable with ADB forwarding and a TCP-capable PC module |
 | **VRChat** | Face-tracking-ready avatar with OSC enabled |
 
 ---
@@ -89,6 +89,20 @@ Verified on **PICO 4 Pro** running **PICO OS 5.13.7** (Android 10 / API 29, `arm
    ```
 
    See the [UnifiedPicoModule configuration guide](https://github.com/WolalaQAQ/UnifiedPicoModule/blob/main/docs/configuration.md) for the config file path and all available options.
+
+#### Optional: USB only (ADB)
+
+Use this instead of LAN discovery when the PC and headset cannot reach each other. It requires a **TCP-capable UnifiedPicoModule**; UDP-only builds cannot use this mode. No USB tethering or relay app is needed.
+
+1. Connect a USB data cable, enable USB debugging and authorize your PC on the headset. Under **Eye & face → PC connection**, turn on **USB only (ADB)** and tap **Start**. Switching while running restarts the connection automatically. LAN sockets and multicast are disabled in this mode.
+2. On the PC, run `adb -d forward tcp:19030 tcp:19030`. Repeat after reconnecting the cable if the forward is gone.
+3. Update `UnifiedPicoModule.json` as shown below, then restart VRCFT. Use `127.0.0.1:19030` on the PC, not the headset LAN address.
+
+   ```json
+   { "Source": "Bridge", "Bridge": { "Transport": "Tcp" } }
+   ```
+
+To return to LAN, turn off the switch, restore the module's UDP settings and remove the forward with `adb -d forward --remove tcp:19030`.
 
 ### 3. Daily workflow
 
@@ -133,13 +147,13 @@ Optional tab for third-party tools that read raw gaze directly (regular VRChat /
 
 ### Diagnostics
 
-Shows the headset's UDP endpoint (`<IPv4>:9030`), native eye/face frame counts, ring history overruns, latest error, and expandable/copyable service logs.
+Shows the headset's listening endpoint (LAN UDP or loopback TCP), native eye/face frame counts, ring history overruns, latest error, and expandable/copyable service logs.
 
 Tapping **Tracking values →** at the top of Diagnostics opens the read-only live **Tracking Inspector**:
 
 - **Four region tabs:** `Eye expr.` (default), `Cheeks`, `Mouth`, and `Native`. The expression tabs display all 52 + 1 expressions (`BrowInnerUpR` in enhanced mode) in 32 paired/single rows; `Native` shows raw wire pupil values and millimeters (`raw ÷ 10`), 0–1 eye openness, signed −1…1 head-relative XYZ gaze vectors, status words, and source timestamps.
 - **Live & honest readings:** Refreshes on each display frame while open and stops callbacks on exit, without requesting extra capture or modifying PC subscriptions. Numbers are never clamped to the 0–1 bar range (out-of-scale values turn amber), and invalid, expired, mode-filtered, uncaptured, or disabled values appear with explicit states instead of fabricated zeroes.
-- **Toolbar & Inspector tools (`⋯`):** Search expressions by English or Chinese name, filter to active nonzero values (`|v| > 0.01`), toggle **Freeze / Live** to pause the display while forwarding continues, or open **Sent packet details** to inspect source snapshots alongside the last successful `E`, `A`, `F`, and `X` UDP sends (with flags, channel masks, epochs, and group clocks) separately for avatar and gaze routes.
+- **Toolbar & Inspector tools (`⋯`):** Search expressions by English or Chinese name, filter to active nonzero values (`|v| > 0.01`), toggle **Freeze / Live** to pause the display while forwarding continues, or open **Sent packet details** to inspect source snapshots alongside the last `E`, `A`, `F`, and `X` packets accepted for sending (with flags, channel masks, epochs, and group clocks) separately for avatar and gaze routes.
 
 ---
 
@@ -173,10 +187,10 @@ When [opening an issue](https://github.com/WolalaQAQ/PicoFacialBridge/issues), i
 
 ## Privacy & Security
 
-PicoFacialBridge forwards tracking data only to connected clients on your local network, keeps inspected samples strictly in memory (never written to disk or logs), and logs only connection state, rates, and validity. It uses standard Android runtime permissions, keeps system camera/sensor indicators intact, and does not modify system partitions or bundle proprietary PICO libraries.
+PicoFacialBridge forwards tracking data to connected clients via LAN UDP or loopback TCP, keeps inspected samples strictly in memory (never written to disk or logs), and logs only connection state, rates, and validity. It uses standard Android runtime permissions, keeps system camera/sensor indicators intact, and does not modify system partitions or bundle proprietary PICO libraries.
 
 > [!WARNING]
-> Both BridgeSplit and the standalone gaze protocol send unencrypted, unauthenticated UDP datagrams. Use PicoFacialBridge only on trusted local networks and never forward UDP 9030 to the public internet.
+> Bridge does not authenticate clients or encrypt payloads. Use LAN mode only on trusted networks. USB mode listens on headset loopback, so local apps can also connect. Only authorize trusted PCs and never expose either port to the public internet.
 
 ---
 
@@ -186,12 +200,14 @@ PicoFacialBridge forwards tracking data only to connected clients on your local 
 
 | Directory | Contents |
 |---|---|
-| `bridge/` | Rootless Android app, UI dashboard, Tracking Inspector, and UDP foreground service |
+| `bridge/` | Rootless Android app, UI dashboard, Tracking Inspector, and foreground transport service |
 | `shared/` | JNI native bridge, shared-memory parsers, frame pump, and BridgeSplit wire framing |
 | `probe/` | Developer diagnostic app |
 | `tests/` | Host unit/protocol/cadence/gaze suites, static UI contracts, and APK verification |
 
-BridgeSplit communicates over **UDP 9030** with multicast discovery on **239.255.255.250**. Full packet formats and control flows are documented in the [UnifiedPicoModule protocol reference](https://github.com/WolalaQAQ/UnifiedPicoModule/blob/main/docs/protocol.md), and the standalone gaze namespace is specified in [GAZE-PROTOCOL.md](GAZE-PROTOCOL.md). Protocol changes must be coordinated with `UnifiedPicoModule`.
+USB mode accepts one TCP connection on `127.0.0.1:19030`. Both directions use `[uint16 LE payload length][unchanged datagram]` for every control and tracking packet. Lengths outside 1–4096 bytes close the connection. Subscribe within five seconds of connecting or ending the last subscription. A disconnect clears the session; reconnect and subscribe again. If no byte of a tracking frame can be written, the frame is dropped. While a write is pending, the sender finishes the current frame, queues up to eight more controls and drops new tracking samples. Control overflow closes the connection.
+
+On LAN, BridgeSplit communicates over **UDP 9030** with multicast discovery on **239.255.255.250**. Full packet formats and control flows are documented in the [UnifiedPicoModule protocol reference](https://github.com/WolalaQAQ/UnifiedPicoModule/blob/main/docs/protocol.md), and the standalone gaze namespace is specified in [GAZE-PROTOCOL.md](GAZE-PROTOCOL.md). Protocol changes must be coordinated with `UnifiedPicoModule`.
 
 ### Building from Source
 

@@ -47,7 +47,7 @@ public final class BridgeActivity extends Activity {
     private BridgeUi ui;
     private TextView status, serviceHint, modeBadge, logs, eyeRate, faceRate, eyeHealth, faceHealth;
     private TextView enhanceBanner, eyeHint, faceHint;
-    private Switch eyeSwitch, faceSwitch, gazeSwitch;
+    private Switch eyeSwitch, faceSwitch, gazeSwitch, usbSwitch;
     private View statusDot;
     private TextView avatarClient, avatarPackets, headsetIp, modeText, address, frames, overruns, diagnosticError;
     private TextView gazeState, gazeRate, gazePackets, gazeClient, gazeId, gazeEpoch, gazeLease;
@@ -203,6 +203,8 @@ public final class BridgeActivity extends Activity {
         LinearLayout eye = trackingCard(channels, true), face = trackingCard(channels, false);
         if (columns) { ui.equally(eye, 4); ui.equally(face, 4); ui.gap(parent, 12); }
         LinearLayout receiver = ui.card(parent); ui.title(receiver, s(R.string.ui_receiver));
+        ui.gap(receiver, 16);
+        usbSwitch = addSwitch(receiver, R.id.switch_usb, R.string.usb_only, BridgePreferences.USB_ONLY);
         avatarClient = ui.field(receiver, s(R.string.ui_endpoint), R.id.avatar_client, true);
         avatarPackets = ui.field(receiver, s(R.string.ui_packets), R.id.avatar_packets, false);
         headsetIp = ui.field(receiver, s(R.string.ui_headset_ip), R.id.headset_ip, true);
@@ -297,10 +299,12 @@ public final class BridgeActivity extends Activity {
         toggle.setThumbTintList(tint);
         toggle.setTrackTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
                 new int[]{0xff7a4a3a, RAISED_STROKE}));
-        toggle.setChecked(prefs.getBoolean(key, true)); parent.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
+        toggle.setChecked(prefs.getBoolean(key, !BridgePreferences.USB_ONLY.equals(key)));
+        parent.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
         toggle.setOnCheckedChangeListener((view, checked) -> {
             if (syncingSwitches) return;
             prefs.edit().putBoolean(key, checked).apply();
+            if (BridgePreferences.USB_ONLY.equals(key) && !checked) refreshLocalIpAsync(SystemClock.elapsedRealtime(), true);
             render();
         });
         return toggle;
@@ -311,7 +315,7 @@ public final class BridgeActivity extends Activity {
     }
     private void copyIp() {
         BridgeNetwork.Snapshot net = BridgeState.network;
-        if (net.isEmpty()) return;
+        if (BridgePreferences.usbOnly(prefs) || net.isEmpty() || net.active.contains(BridgeNetwork.USB)) return;
         if (net.active.size() == 1) {
             copySingleIp(net.primaryIp);
             return;
@@ -378,7 +382,7 @@ public final class BridgeActivity extends Activity {
         render();
     }
     private void refreshLocalIpAsync(long nowMs, boolean force) {
-        if (BridgeState.udp) return;
+        if (BridgeState.udp || BridgePreferences.usbOnly(prefs)) return;
         if (!force && nowMs - lastIpProbeMs < IDLE_IP_REFRESH_MS) return;
         if (!ipProbeRunning.compareAndSet(false, true)) return;
         lastIpProbeMs = nowMs;
@@ -479,6 +483,7 @@ public final class BridgeActivity extends Activity {
             gazeSwitch.setEnabled(true);
             gazeSwitch.setAlpha(1f);
             gazeSwitch.setChecked(rawGaze);
+            usbSwitch.setChecked(BridgePreferences.usbOnly(prefs));
         } finally {
             syncingSwitches = false;
         }
@@ -518,8 +523,10 @@ public final class BridgeActivity extends Activity {
         avatarClient.setText(BridgeState.client.isEmpty() ? s(BridgeState.clientMessage) : BridgeState.client);
         avatarPackets.setText(s(R.string.ui_value_count, BridgeState.packets));
         BridgeNetwork.Snapshot net = BridgeState.network;
-        headsetIp.setText(net.isEmpty() ? s(R.string.ui_no_lan) : net.labeledAddresses);
-        boolean canCopyIp = !net.isEmpty();
+        boolean canCopyIp = !usbSwitch.isChecked() && !net.isEmpty() && !net.active.contains(BridgeNetwork.USB);
+        headsetIp.setText(usbSwitch.isChecked() ? s(R.string.usb_peer, BridgeNetwork.USB_PORT)
+                : canCopyIp ? net.labeledAddresses : s(R.string.ui_no_lan));
+        copyIpButton.setVisibility(usbSwitch.isChecked() ? View.GONE : View.VISIBLE);
         copyIpButton.setEnabled(canCopyIp);
         copyIpButton.setAlpha(canCopyIp ? 1f : 0.42f);
         String blockedSummary = (eyeExprOff && faceBlocked) ? s(R.string.mode_enhance_blocked_both)

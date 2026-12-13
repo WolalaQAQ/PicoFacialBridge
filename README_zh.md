@@ -39,8 +39,8 @@ flowchart LR
         Gaze["独立原生视线客户端"]
     end
 
-    Bridge -->|"UDP 9030 · BridgeSplit"| Module
-    Bridge -->|"UDP 9030 · 独立视线"| Gaze
+    Bridge -->|"局域网 UDP 9030 或 USB TCP 19030 · BridgeSplit"| Module
+    Bridge -->|"局域网 UDP 9030 · 独立视线"| Gaze
 ```
 
 > [!IMPORTANT]
@@ -58,7 +58,7 @@ flowchart LR
 | **固件版本** | PICO OS 5.13.7（依赖 PICO 内部追踪服务与共享内存布局） |
 | **PC（Avatar 眼面捕）** | Windows 系统、VRCFaceTracking 与 [UnifiedPicoModule](https://github.com/WolalaQAQ/UnifiedPicoModule) |
 | **PC（独立原生视线）** | 实现[独立视线订阅协议](GAZE-PROTOCOL_zh.md)的客户端 |
-| **网络** | 头显与 PC 处于同一可信局域网（Wi-Fi 或 USB 有线网卡），**UDP 9030** 端口可达 |
+| **网络** | 默认使用可信局域网，**UDP 9030** 端口可达；或使用 USB 数据线、ADB 端口转发及支持 TCP 的 PC 模块 |
 | **VRChat** | 已配置面部追踪的 Avatar，并开启 OSC |
 
 ---
@@ -89,6 +89,20 @@ flowchart LR
    ```
 
    配置文件位置与其余参数请参阅 [UnifiedPicoModule 配置说明](https://github.com/WolalaQAQ/UnifiedPicoModule/blob/main/docs/configuration_zh.md)。
+
+#### 可选：仅 USB（ADB）
+
+如果头显和 PC 无法通过局域网互访，可用普通 USB 数据线连接。此模式需要**支持 TCP 的 UnifiedPicoModule**，仅支持 UDP 的版本无法使用。无需开启 USB 网络共享或安装中继程序。
+
+1. 连接 USB 数据线，开启 USB 调试并在头显上授权自己的 PC。在**眼面捕 → PC 连接**中打开**仅 USB（ADB）**并点击**启动**。运行中切换会自动重连。此模式下不监听局域网，也不加入多播组。
+2. 在 PC 上执行 `adb -d forward tcp:19030 tcp:19030`。重新插线后若转发失效，重新执行一次。
+3. 按下例修改 `UnifiedPicoModule.json` 并重启 VRCFT。PC 连接目标为 `127.0.0.1:19030`，请勿填入头显局域网地址。
+
+   ```json
+   { "Source": "Bridge", "Bridge": { "Transport": "Tcp" } }
+   ```
+
+要恢复局域网模式，请关闭该开关，将 PC 模块切回 UDP，并执行 `adb -d forward --remove tcp:19030` 移除转发。
 
 ### 3. 日常使用流程
 
@@ -133,13 +147,13 @@ PicoFacialBridge 本身始终保持免 Root；模块安装与头显端后处理�
 
 ### 诊断
 
-集中展示头显 UDP 地址（`<IPv4>:9030`）、原生眼部 / 面部帧计数、环形缓冲区历史溢出、最近错误，以及可展开和复制的服务日志。
+集中展示头显监听地址（局域网 UDP 或本机回环 TCP）、原生眼部 / 面部帧计数、环形缓冲区历史溢出、最近错误，以及可展开和复制的服务日志。
 
 点击诊断页顶部的**追踪数值 →** 可进入只读的实时**追踪监视**子页：
 
 - **四个分区标签：** `眼眉`（默认）、`面颊`、`嘴部` 与 `眼动`。前三个表情页将 52 + 1 项表情（含增强模式下的独立 `BrowInnerUpR`）按 32 行左右成对排列；`眼动`页显示瞳孔线上原值及毫米值（`原值 ÷ 10`）、0–1 睁眼度、带正负的 −1…1 头部相对 XYZ 视线向量、状态字及原生源时间戳。
 - **逐帧真实读数：** 页面可见时随屏幕刷新率直接读取最新源值，退出即停止回调，不会触发额外采集或改动 PC 订阅。数值不随 0–1 强度条限幅（超范围以琥珀色标出）；无效、过期、模式过滤、未采集和关闭均有明确状态标识，不会用默认值或零值替代。
-- **顶部工具栏与监视工具（`⋯`）：** 支持按中英文名称搜索字段、筛选有效非零项（`|v| > 0.01`）、点击**冻结 / 继续**暂停界面刷新而不中断后台转发；打开**发送包详情**可分别查看源快照以及 Avatar 和独立视线两路最近一次成功发送的 `E` / `A` / `F` / `X` 原包（含有效位、通道掩码、epoch 与分组时钟）。
+- **顶部工具栏与监视工具（`⋯`）：** 支持按中英文名称搜索字段、筛选有效非零项（`|v| > 0.01`）、点击**冻结 / 继续**暂停界面刷新而不中断后台转发；打开**发送包详情**可分别查看源快照以及 Avatar 和独立视线两路最近一次交给传输层发送的 `E` / `A` / `F` / `X` 原包（含有效位、通道掩码、epoch 与分组时钟）。
 
 ---
 
@@ -173,10 +187,10 @@ PicoFacialBridge 本身始终保持免 Root；模块安装与头显端后处理�
 
 ## 隐私与安全
 
-PicoFacialBridge 只在局域网内向已连接客户端转发追踪数据，监视器查看的实时数值仅驻留内存（不写盘、不写日志），服务日志仅记录连接状态、频率与有效性。应用仅使用标准 Android 运行时权限，不屏蔽系统摄像头与传感器指示，也不修改系统分区或打包 PICO 私有库。
+PicoFacialBridge 通过局域网 UDP 或本机回环 TCP 向已连接客户端转发追踪数据，监视器查看的实时数值仅驻留内存（不写盘、不写日志），服务日志仅记录连接状态、频率与有效性。应用仅使用标准 Android 运行时权限，不屏蔽系统摄像头与传感器指示，也不修改系统分区或打包 PICO 私有库。
 
 > [!WARNING]
-> BridgeSplit 与独立视线协议的 UDP 报文均不含加密与身份认证。请仅在可信局域网内使用，切勿将 UDP 9030 端口暴露到公网。
+> Bridge 不验证客户端身份，也不加密报文。局域网模式仅应在可信网络中使用。USB 模式监听头显回环地址，头显上的其他应用也可以连接。请仅授权可信电脑，切勿将任一端口暴露到公网。
 
 ---
 
@@ -186,12 +200,14 @@ PicoFacialBridge 只在局域网内向已连接客户端转发追踪数据，监
 
 | 目录 | 说明 |
 |---|---|
-| `bridge/` | 免 Root Android 应用、三页仪表盘、追踪监视器与 UDP 前台服务 |
+| `bridge/` | 免 Root Android 应用、三页仪表盘、追踪监视器与网络传输前台服务 |
 | `shared/` | JNI 原生层、共享内存解析、帧分发与 BridgeSplit 线格式封装 |
 | `probe/` | 开发者诊断应用 |
 | `tests/` | 主机端单元 / 协议 / 帧率 / 视线测试、界面契约检查与 APK 分发校验 |
 
-BridgeSplit 通过 **UDP 9030** 通信，并使用多播地址 **239.255.255.250** 完成自动发现。完整包格式与控制流程见 [UnifiedPicoModule 协议参考](https://github.com/WolalaQAQ/UnifiedPicoModule/blob/main/docs/protocol_zh.md)，独立视线命令空间见 [GAZE-PROTOCOL_zh.md](GAZE-PROTOCOL_zh.md)。修改协议时需与 `UnifiedPicoModule` 同步更新。
+USB 模式在 `127.0.0.1:19030` 上只接受一个 TCP 连接。双向的每个控制包和追踪包都使用 `[两字节小端无符号长度][原始报文]`，长度仅计算原始报文，超出 1–4096 字节即断开。建立连接或结束最后一个订阅后，请在 5 秒内发起订阅，否则连接将关闭。断开后清除会话，重连需重新订阅。追踪帧首次写入为零字节时直接丢弃。已有部分数据写出时，发送端会完成当前帧，额外缓存最多 8 个控制包，并丢弃新追踪帧；控制队列溢出时断开连接。
+
+局域网模式下，BridgeSplit 通过 **UDP 9030** 通信，并使用多播地址 **239.255.255.250** 完成自动发现。完整包格式与控制流程见 [UnifiedPicoModule 协议参考](https://github.com/WolalaQAQ/UnifiedPicoModule/blob/main/docs/protocol_zh.md)，独立视线命令空间见 [GAZE-PROTOCOL_zh.md](GAZE-PROTOCOL_zh.md)。修改协议时需与 `UnifiedPicoModule` 同步更新。
 
 ### 从源码构建
 
