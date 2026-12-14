@@ -532,11 +532,14 @@ public final class BridgeActivity extends Activity {
         String blockedSummary = (eyeExprOff && faceBlocked) ? s(R.string.mode_enhance_blocked_both)
                 : eyeExprOff ? s(R.string.mode_enhance_blocked_eye)
                 : faceBlocked ? s(R.string.mode_enhance_blocked_face) : "";
-        String badgeLabel = s(mode.enhance ? R.string.ui_mode_enhanced : R.string.ui_mode_normal);
+        boolean pupilOnly = BridgeStatusPolicy.isPupilOnly(mode);
+        String badgeLabel = s(pupilOnly ? R.string.ui_mode_pupil_only
+                : mode.enhance ? R.string.ui_mode_enhanced : R.string.ui_mode_normal);
         modeBadge.setText(blockedSummary.isEmpty() ? badgeLabel : badgeLabel + " · " + blockedSummary);
-        int modeTone = !blockedSummary.isEmpty() ? AMBER : mode.enhance ? ACCENT : 0;
+        int modeTone = pupilOnly || !blockedSummary.isEmpty() ? AMBER : mode.enhance ? ACCENT : 0;
         if (modeTone != lastModeTone) { ui.pill(modeBadge, modeTone); lastModeTone = modeTone; }
-        String modeSummary = mode.enhance ? s(R.string.mode_enhance, mode.plugin) : s(R.string.mode_normal);
+        String modeSummary = pupilOnly ? s(R.string.mode_pupil_only)
+                : mode.enhance ? s(R.string.mode_enhance, mode.plugin) : s(R.string.mode_normal);
         modeText.setText(s(R.string.mode_line, blockedSummary.isEmpty() ? modeSummary : modeSummary + " · " + blockedSummary));
         address.setText(BridgeState.udp ? (BridgeState.address.isEmpty() ? s(R.string.ui_no_lan) : BridgeState.address)
                 : s(R.string.status_stopped));
