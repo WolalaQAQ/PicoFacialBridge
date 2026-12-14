@@ -6,7 +6,7 @@ import java.net.BindException;
 final class BridgeStatusPolicy {
     /** The wire protocol keeps "enhance" for pupil data even without an active expression plugin. */
     static boolean isPupilOnly(TrackingMode.Info mode) {
-        return mode.enhance && TrackingMode.OFF.equals(mode.plugin);
+        return mode != null && mode.enhance && TrackingMode.OFF.equals(mode.plugin);
     }
 
     enum ErrorKind {

@@ -197,6 +197,11 @@ class DashboardSourceTest(unittest.TestCase):
         self.assertIn('publishIdleMode(', self.activity)
         self.assertIn('toggle.setSaveEnabled(false)', self.activity)
 
+    def test_pupil_only_mode_is_distinguished_in_ui(self):
+        self.assertIn('BridgeStatusPolicy.isPupilOnly(mode)', self.activity)
+        self.assertIn('R.string.ui_mode_pupil_only', self.activity)
+        self.assertIn('R.string.mode_pupil_only', self.activity)
+
     def test_normal_user_ux_protections_are_wired(self):
         self.assertIn('R.id.headset_ip', self.activity)
         self.assertIn('R.id.copy_ip', self.activity)

@@ -4,7 +4,7 @@
     <string name="transmit_face">传输面捕</string>
     <string name="mode_line">追踪模式：%1$s</string>
     <string name="mode_normal">普通（免 root：融合视线、表情、真实睁眼度）</string>
-    <string name="mode_pupil_only">仅瞳孔增强已开启。表情插件未启用或尚未就绪，请在 PicoET-Enhance 中查看状态。</string>
+    <string name="mode_pupil_only">仅瞳孔增强（真实瞳孔已开启；表情插件未启用或尚未就绪，请在 PicoET-Enhance 中查看状态）</string>
     <string name="mode_enhance">增强（插件 %1$s：逐眼独立表情与真实瞳孔）</string>
     <string name="rate_hint">每秒发往 PC 的实时新帧数。未连接 PC、本地关闭或 PC 未订阅时显示 0.0 Hz。</string>
     <string name="selection_hint">修改即时生效并自动保存。仅传输头显与 PC 两端同时启用的 Avatar 通道，两项都关闭时仅暂停 Avatar 输出（独立原生视线在「独立视线」页单独开关）。PICO 共用算法仍需两项权限。</string>
