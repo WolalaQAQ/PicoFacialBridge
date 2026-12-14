@@ -2,6 +2,22 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## [0.9.0] - 2026-12-14
+
+### 新增
+- **可选「仅 USB（ADB）」回环 TCP 传输模式**（由 [@Enderingit](https://github.com/Enderingit) 在 [#4](https://github.com/WolalaQAQ/PicoFacialBridge/pull/4) 贡献）：在**眼面捕 → PC 连接**卡片新增**仅 USB（ADB）**开关，适用于校园网 AP 隔离等局域网无法互通的环境。仅需普通 USB 数据线配合 `adb -d forward tcp:19030 tcp:19030`，无需 Root、USB 网络共享或额外中继程序。
+- **单 `Selector` 回环 TCP 传输层（`LoopbackTcp`）**：复用现有非阻塞 `Selector` 仅监听本机 `127.0.0.1:19030`（开启 `SO_REUSEADDR`、`TCP_NODELAY` 并限制 `SO_SNDBUF=8192`），不打开局域网端口、不加入组播、不持有 Wi-Fi 组播锁。双向报文采用 `[2 字节小端无符号长度][原样 BridgeSplit/控制报文]`（1–4096 字节），端口冲突立即报错，单连接独占并具备 5 秒未订阅槽位超时；发送拥塞时原子完成已部分写出的帧并保留有界控制队列，同时直接丢弃新追踪帧以避免积压旧姿态，TCP 断开后立即清理会话。
+- **运行中热切换传输模式**：服务运行期间切换**仅 USB（ADB）**会先关闭旧监听再按新模式重启；停止状态下切换仅保存偏好设置。
+
+### 设计理由
+- 头显侧仅提供标准回环 TCP 监听，配合 `adb forward` 与 `UnifiedPicoModule v0.6.0+` 原生 TCP 接收，免去了向头显 `/data/local/tmp` 推送辅助二进制或在 PC 常驻外部中转程序的维护成本，同时让两端应用都保持零 ADB / USB 逻辑的清晰边界。
+- 局域网 UDP `9030` 维持默认以保证现有用户零改动；限制 `SO_SNDBUF` 并在拥塞时丢弃实时帧，可防止 USB 瞬时抖动阻塞 90 Hz 采集循环或堆积过时延迟。
+
+### 注意事项
+- `versionCode` 为 `15`。沿用固定正式签名密钥，可从 `v0.8.x` 直接覆盖升级并保留偏好。局域网模式保持默认并完全兼容旧版 `UnifiedPicoModule`；**仅 USB（ADB）**模式需搭配 **`UnifiedPicoModule v0.6.0+`** 并配置 `Bridge.Transport: "Tcp"`。
+- 已通过全部 13 组主机 Java 测试（含 38 项 `LoopbackTcpTest` 常规与 IPv6 偏好模式）、Python 界面/监视器/免 Root/APK 检查、中英文资源检查、完整 Gradle/NDK/Lint 构建、真机 `BridgeUiTest`（71 项），以及在 PICO 4 Pro（PICO OS 5.13.7.S）上搭配 `PicoET-Enhance 2.9.0`、`PICO 互联 10.6.6` 有线串流、Steam VRCFT 与 VRChat 的短时端到端实测（`X` v2 约 90 Hz、`drops=0`，含物理拔插 USB 后重设 `adb forward` 自动重连且不重启 VRCFT）。数小时级长时稳定性尚未实测。
+- 回环 TCP 不做加密与身份验证，头显上其他应用也可访问 `127.0.0.1:19030`；请仅授权可信电脑，切勿将端口暴露到公网。
+
 ## [0.8.3] - 2026-12-08
 
 ### 修复

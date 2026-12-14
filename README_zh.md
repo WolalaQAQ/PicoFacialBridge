@@ -58,7 +58,7 @@ flowchart LR
 | **固件版本** | PICO OS 5.13.7（依赖 PICO 内部追踪服务与共享内存布局） |
 | **PC（Avatar 眼面捕）** | Windows 系统、VRCFaceTracking 与 [UnifiedPicoModule](https://github.com/WolalaQAQ/UnifiedPicoModule) |
 | **PC（独立原生视线）** | 实现[独立视线订阅协议](GAZE-PROTOCOL_zh.md)的客户端 |
-| **网络** | 默认使用可信局域网，**UDP 9030** 端口可达；或使用 USB 数据线、ADB 端口转发及支持 TCP 的 PC 模块 |
+| **网络** | 默认使用可信局域网，**UDP 9030** 端口可达；或使用 USB 数据线、ADB 端口转发及 `UnifiedPicoModule v0.6.0+` |
 | **VRChat** | 已配置面部追踪的 Avatar，并开启 OSC |
 
 ---
@@ -92,7 +92,7 @@ flowchart LR
 
 #### 可选：仅 USB（ADB）
 
-如果头显和 PC 无法通过局域网互访，可用普通 USB 数据线连接。此模式需要**支持 TCP 的 UnifiedPicoModule**，仅支持 UDP 的版本无法使用。无需开启 USB 网络共享或安装中继程序。
+如果头显和 PC 无法通过局域网互访，可用普通 USB 数据线连接。此模式需要 **`UnifiedPicoModule v0.6.0+`**，仅支持 UDP 的版本无法使用。无需开启 USB 网络共享或安装中继程序。
 
 1. 连接 USB 数据线，开启 USB 调试并在头显上授权自己的 PC。在**眼面捕 → PC 连接**中打开**仅 USB（ADB）**并点击**启动**。运行中切换会自动重连。此模式下不监听局域网，也不加入多播组。
 2. 在 PC 上执行 `adb -d forward tcp:19030 tcp:19030`。重新插线后若转发失效，重新执行一次。
@@ -281,6 +281,8 @@ python3 tests/test_apk_distribution.py
 ## 致谢
 
 感谢 [thoricelli](https://github.com/thoricelli) 开发的原版 [PicoFacialDataDaemon](https://github.com/thoricelli/PicoFacialDataDaemon) 与 [PicoFacialDataModule](https://github.com/thoricelli/PicoFacialDataModule)。
+
+同时感谢 [Enderingit](https://github.com/Enderingit) 贡献了可选的 USB 回环 TCP 传输模式（[#4](https://github.com/WolalaQAQ/PicoFacialBridge/pull/4)），并在 PICO 4 Pro 上完成了与 PICO 互联有线串流共存及拔插恢复的真机端到端验证。
 
 PicoFacialBridge 在开发时参考了原项目的 Binder 调用、共享内存布局与 UDP 发现思路，并在此基础上将头显端重构为免 Root Android 应用，提供独立的生命周期管理与 BridgeSplit 线格式。
 

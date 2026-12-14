@@ -58,7 +58,7 @@ Verified on **PICO 4 Pro** running **PICO OS 5.13.7** (Android 10 / API 29, `arm
 | **Firmware** | PICO OS 5.13.7 (depends on PICO's internal tracking service and shared-memory layout) |
 | **PC (Avatar tracking)** | Windows with VRCFaceTracking and [UnifiedPicoModule](https://github.com/WolalaQAQ/UnifiedPicoModule) |
 | **PC (Standalone gaze)** | Any client implementing the [gaze subscription protocol](GAZE-PROTOCOL.md) |
-| **Network** | Trusted LAN with **UDP 9030** reachable (default), or a USB data cable with ADB forwarding and a TCP-capable PC module |
+| **Network** | Trusted LAN with **UDP 9030** reachable (default), or a USB data cable with ADB forwarding and `UnifiedPicoModule v0.6.0+` |
 | **VRChat** | Face-tracking-ready avatar with OSC enabled |
 
 ---
@@ -92,7 +92,7 @@ Verified on **PICO 4 Pro** running **PICO OS 5.13.7** (Android 10 / API 29, `arm
 
 #### Optional: USB only (ADB)
 
-Use this instead of LAN discovery when the PC and headset cannot reach each other. It requires a **TCP-capable UnifiedPicoModule**; UDP-only builds cannot use this mode. No USB tethering or relay app is needed.
+Use this instead of LAN discovery when the PC and headset cannot reach each other. It requires **`UnifiedPicoModule v0.6.0+`**; UDP-only builds cannot use this mode. No USB tethering or relay app is needed.
 
 1. Connect a USB data cable, enable USB debugging and authorize your PC on the headset. Under **Eye & face → PC connection**, turn on **USB only (ADB)** and tap **Start**. Switching while running restarts the connection automatically. LAN sockets and multicast are disabled in this mode.
 2. On the PC, run `adb -d forward tcp:19030 tcp:19030`. Repeat after reconnecting the cable if the forward is gone.
@@ -281,6 +281,8 @@ Join the Pico-Enhance community for help, discussion, and release announcements.
 ## Acknowledgements
 
 Thanks to [thoricelli](https://github.com/thoricelli) for the original [PicoFacialDataDaemon](https://github.com/thoricelli/PicoFacialDataDaemon) and [PicoFacialDataModule](https://github.com/thoricelli/PicoFacialDataModule).
+
+Thanks also to [Enderingit](https://github.com/Enderingit) for contributing the opt-in USB loopback TCP transport ([#4](https://github.com/WolalaQAQ/PicoFacialBridge/pull/4)) and completing live end-to-end verification on PICO 4 Pro alongside PICO Connect wired USB streaming.
 
 PicoFacialBridge builds on those projects' Binder calls, shared-memory layouts, and UDP discovery design, reimplementing the headset side as a rootless Android app with independent lifecycle management and the BridgeSplit wire format.
 

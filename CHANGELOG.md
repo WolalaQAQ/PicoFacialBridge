@@ -2,6 +2,22 @@
 
 English | [简体中文](CHANGELOG_zh.md)
 
+## [0.9.0] - 2026-12-14
+
+### Features
+- **Opt-in USB only (ADB) loopback TCP transport** (contributed by [@Enderingit](https://github.com/Enderingit) in [#4](https://github.com/WolalaQAQ/PicoFacialBridge/pull/4)): Added a **USB only (ADB)** toggle under **Eye & face → PC connection** for environments where LAN discovery is blocked (such as campus Wi-Fi with AP isolation). Uses an ordinary USB data cable with `adb -d forward tcp:19030 tcp:19030`—no root, USB tethering, or separate relay binary required.
+- **Single-selector loopback TCP framing (`LoopbackTcp`)**: Binds exclusively to `127.0.0.1:19030` (`SO_REUSEADDR`, `TCP_NODELAY`, `SO_SNDBUF=8192`) inside the existing non-blocking selector without opening LAN sockets, joining multicast, or holding a Wi-Fi `MulticastLock`. Uses `[uint16 LE payload length][unchanged BridgeSplit/control datagram]` framing (1–4096 bytes), fails fast on initial port conflicts, enforces a single active client with a 5-second unsubscribed slot timeout, drops new tracking frames under congestion instead of queueing stale poses (while finishing any partially written frame atomically and keeping a bounded control queue), and clears sessions immediately on TCP disconnect.
+- **Live transport switching**: Toggling **USB only (ADB)** while the service is running cleanly closes the previous listener and restarts on the newly selected transport; toggling while stopped only saves the preference.
+
+### Design Rationale
+- Using a pure loopback TCP listener on the headset paired with standard `adb forward` and TCP support in `UnifiedPicoModule v0.6.0+` avoids shipping a cross-compiled helper executable in `/data/local/tmp` or running an external PC relay while keeping both apps free of ADB/USB management logic.
+- Keeping LAN UDP `9030` as the default preserves zero-configuration behavior for existing LAN setups, while capping `SO_SNDBUF` and dropping congested tracking frames prevents USB stalls from blocking capture or building up pose latency.
+
+### Notes & Caveats
+- `versionCode` is `15`. Upgrades in place from `v0.8.x` while preserving saved preferences and signing identity. LAN mode remains default and fully compatible with earlier `UnifiedPicoModule` versions; **USB only (ADB)** mode requires **`UnifiedPicoModule v0.6.0+`** configured with `Bridge.Transport: "Tcp"`.
+- Verified with all 13 host Java suites (including 38 new `LoopbackTcpTest` checks under normal and IPv6-preferred JVMs), Python dashboard/inspector/rootless/APK checks, bilingual resource checks, full Gradle/NDK/lint builds, on-device `BridgeUiTest` (71 checks), and live end-to-end testing on PICO 4 Pro (PICO OS 5.13.7.S) with `PicoET-Enhance 2.9.0`, `PICO Connect 10.6.6` wired USB streaming, Steam VRCFT, and VRChat (~90 Hz `X` v2, `drops=0`, including physical USB unplug/replug recovery after re-applying `adb forward`). Long-duration multi-hour stability has not yet been tested.
+- Loopback TCP is unauthenticated and accessible to other local apps on the headset; authorize only trusted PCs and never expose port `19030` to the public internet.
+
 ## [0.8.3] - 2026-12-08
 
 ### Fixed
