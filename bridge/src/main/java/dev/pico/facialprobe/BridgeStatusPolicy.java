@@ -4,6 +4,11 @@ import java.net.BindException;
 
 /** Pure service-phase, send-failure, and error classification so UI/notifications are honest and host-testable. */
 final class BridgeStatusPolicy {
+    /** The wire protocol keeps "enhance" for pupil data even without an active expression plugin. */
+    static boolean isPupilOnly(TrackingMode.Info mode) {
+        return mode != null && mode.enhance && TrackingMode.OFF.equals(mode.plugin);
+    }
+
     enum ErrorKind {
         NONE, NO_NETWORK, PORT_IN_USE, PERMISSION, UNSUPPORTED_FIRMWARE, TRACKING_START_FAILED, OTHER
     }

@@ -10,6 +10,26 @@ public final class BridgeStatusPolicyTest {
     }
 
     public static void main(String[] args) {
+        // The pupil gate can stay active while the expression plugin is unavailable.
+        TrackingMode.Info pupilOnly = TrackingMode.detectFromState(false, "mode=off gate=on eye=on mouth=on");
+        check(BridgeStatusPolicy.isPupilOnly(pupilOnly),
+                "A mounted pupil gate with plugin off needs a distinct UI label");
+        check(pupilOnly.enhance && !pupilOnly.keepPerEyeGaze()
+                        && "PXR_MODE mode=enhance rooted=1 enhance=1 gate=1 plugin=off".equals(TrackingMode.advertise(pupilOnly)),
+                "The display distinction keeps pupil support and the existing PC protocol");
+        TrackingMode.Info pupilOnlyChannelsOff = TrackingMode.detectFromState(false, "mode=off gate=on eye=off mouth=off");
+        check(BridgeStatusPolicy.isPupilOnly(pupilOnlyChannelsOff)
+                        && !pupilOnlyChannelsOff.eyeBlocked && !pupilOnlyChannelsOff.mouthBlocked,
+                "Pupil-only state without an active plugin never marks expression channels as blocked");
+        check(!BridgeStatusPolicy.isPupilOnly(null)
+                        && !BridgeStatusPolicy.isPupilOnly(TrackingMode.normal())
+                        && !BridgeStatusPolicy.isPupilOnly(TrackingMode.detect(true, true, "off", "off"))
+                        && !BridgeStatusPolicy.isPupilOnly(TrackingMode.detect(true, true, "off", "dual"))
+                        && !BridgeStatusPolicy.isPupilOnly(TrackingMode.detect(true, true, "on", "dual"))
+                        && !BridgeStatusPolicy.isPupilOnly(TrackingMode.detect(true, true, "on", "left"))
+                        && !BridgeStatusPolicy.isPupilOnly(TrackingMode.detect(true, true, "on", "right")),
+                "Null, normal, gate-off, and active plugin modes retain their existing badges");
+
         // Error classification
         check(BridgeStatusPolicy.classify(new SecurityException("Grant permission in app")) == BridgeStatusPolicy.ErrorKind.PERMISSION,
                 "Classifies SecurityException as permission");
