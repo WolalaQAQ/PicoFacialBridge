@@ -170,13 +170,25 @@ public final class BridgeUiTest extends Instrumentation {
         long previousPackets = BridgeState.gazePackets;
         try {
             prefs.edit().putBoolean("transmit_eye", true).putBoolean("transmit_face", true)
+                    .remove(BridgePreferences.USB_ONLY)
                     .putBoolean("transmit_gaze", true).putString("language", "en").commit();
             activity = open();
             waitForIdleSync(); screenshot("ui-en.png");
             runOnMainSync(() -> {
                 check(text(R.id.switch_eye).equals("Transmit eye tracking"), "English eye label");
                 check(text(R.id.switch_face).equals("Transmit face tracking"), "English face label");
+                Switch usb = activity.findViewById(R.id.switch_usb);
+                check(!usb.isChecked(), "Default transport is LAN");
+                BridgeState.udp = true;
+                prefs.edit().putBoolean(BridgePreferences.USB_ONLY, true).apply();
                 click(R.id.switch_face);
+                check(usb.isEnabled() && usb.isChecked(), "Live dashboard reflects transport preference");
+                check(activity.findViewById(R.id.copy_ip).getVisibility() == View.GONE
+                        && text(R.id.headset_ip).contains("127.0.0.1:" + BridgeNetwork.USB_PORT), "USB endpoint instead of LAN copy");
+                click(R.id.switch_usb);
+                check(!BridgePreferences.usbOnly(prefs) && activity.findViewById(R.id.copy_ip).getVisibility() == View.VISIBLE,
+                        "Can return to LAN while running");
+                BridgeState.udp = previousUdp;
                 check(BridgePreferences.selection(prefs) == 1, "Eye-only preference applied");
                 click(R.id.switch_eye); click(R.id.switch_face);
                 check(BridgePreferences.selection(prefs) == 2, "Face-only preference applied");
@@ -279,7 +291,7 @@ public final class BridgeUiTest extends Instrumentation {
         } finally {
             // Only restore test-touched preferences; never clear grants or unrelated settings.
             SharedPreferences.Editor edit = prefs.edit();
-            for (String key : new String[]{"transmit_eye", "transmit_face", "transmit_gaze", "language"}) {
+            for (String key : new String[]{"transmit_eye", "transmit_face", "transmit_gaze", "language", BridgePreferences.USB_ONLY}) {
                 Object value = saved.get(key);
                 if (value instanceof Boolean) edit.putBoolean(key, (Boolean)value);
                 else if (value instanceof String) edit.putString(key, (String)value);

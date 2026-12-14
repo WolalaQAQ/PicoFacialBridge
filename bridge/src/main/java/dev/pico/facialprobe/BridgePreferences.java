@@ -6,6 +6,8 @@ import android.content.res.Configuration;
 import java.util.Locale;
 
 final class BridgePreferences {
+    static final String USB_ONLY = "usb_only";
+    static boolean usbOnly(SharedPreferences prefs) { return prefs.getBoolean(USB_ONLY, false); }
     static final String EYE = "transmit_eye", FACE = "transmit_face", GAZE = "transmit_gaze", LANGUAGE = "language";
     static SharedPreferences get(Context context) { return context.getSharedPreferences("bridge", Context.MODE_PRIVATE); }
     static int selection(SharedPreferences prefs) {

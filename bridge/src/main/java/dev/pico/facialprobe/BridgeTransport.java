@@ -26,8 +26,8 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * Single-selector non-blocking IPv4 UDP transport managing one wildcard multicast listener
- * plus per-interface channels bound to their local IPv4 and Android Network identity.
+ * One selector for either loopback TCP or LAN UDP (wildcard multicast listener and
+ * per-interface channels bound to their local IPv4 and Android Network identity).
  */
 final class BridgeTransport implements AutoCloseable {
     static final class BindResult {
@@ -159,6 +159,7 @@ final class BridgeTransport implements AutoCloseable {
     private final NetworkBinder binder;
     private final Consumer<String> log;
     private final Selector selector;
+    private final LoopbackTcp tcp;
     private final ByteBuffer receiveBuffer = ByteBuffer.allocate(64);
     private final Map<String, MembershipKey> multicastKeys = new HashMap<>();
     private final Map<String, String> joinedSignatures = new HashMap<>();
@@ -176,6 +177,15 @@ final class BridgeTransport implements AutoCloseable {
     private boolean closed;
 
     BridgeTransport(int port, String multicastHost, NetworkBinder binder, Consumer<String> log) throws IOException {
+        this(port, multicastHost, binder, log, false);
+    }
+
+    static BridgeTransport usb(int port, Consumer<String> log) throws IOException {
+        return new BridgeTransport(port, null, null, log, true);
+    }
+
+    private BridgeTransport(int port, String multicastHost, NetworkBinder binder, Consumer<String> log,
+                            boolean loopback) throws IOException {
         this.port = port;
         this.ipv4Any = InetAddress.getByAddress(new byte[]{0, 0, 0, 0});
         this.multicastGroup = multicastHost == null ? null : InetAddress.getByName(multicastHost);
@@ -183,12 +193,13 @@ final class BridgeTransport implements AutoCloseable {
         this.log = log;
         this.selector = Selector.open();
         try {
-            openWildcard();
+            tcp = loopback ? new LoopbackTcp(selector, port, log) : null;
+            if (tcp == null) openWildcard();
         } catch (Throwable e) {
             close();
             if (e instanceof IOException) throw (IOException) e;
             if (e instanceof RuntimeException) throw (RuntimeException) e;
-            throw new IOException("Failed to open UDP listener", e);
+            throw new IOException("Failed to open listener", e);
         }
     }
 
@@ -246,9 +257,12 @@ final class BridgeTransport implements AutoCloseable {
     }
 
     boolean needsSync() { return needsSync || needsWildcardReplace; }
-    boolean hasNoOpenChannels() { return (wildcard == null || !wildcard.isOpen()) && boundChannels.isEmpty(); }
-    boolean hasOperationalRoutes() { return !activeRoutes.isEmpty(); }
-    int localPort() { return wildcard != null && wildcard.isOpen() ? wildcard.socket().getLocalPort() : port; }
+    boolean hasNoOpenChannels() { return (tcp == null || closed) && (wildcard == null || !wildcard.isOpen()) && boundChannels.isEmpty(); }
+    boolean hasOperationalRoutes() { return tcp != null ? !closed : !activeRoutes.isEmpty(); }
+    int localPort() {
+        if (tcp != null) return tcp.localPort();
+        return wildcard != null && wildcard.isOpen() ? wildcard.socket().getLocalPort() : port;
+    }
     int topologyGeneration() { return topologyGeneration; }
     int activeMulticastJoins() {
         int count = 0;
@@ -274,6 +288,8 @@ final class BridgeTransport implements AutoCloseable {
 
     SyncResult sync(List<BridgeNetwork.Active> interfaces, boolean forceRejoin) {
         if (closed) return new SyncResult(Collections.emptyList(), false, topologyGeneration, "none");
+        if (tcp != null) return new SyncResult(Collections.singletonList(BridgeNetwork.USB), true,
+                topologyGeneration, BridgeNetwork.USB.name);
         needsSync = false;
         boolean allHealthy = true;
         if (needsWildcardReplace || wildcard == null || !wildcard.isOpen()) {
@@ -486,12 +502,13 @@ final class BridgeTransport implements AutoCloseable {
     }
 
     /** Single-wait poll across wildcard and every bound interface channel, with bounded per-channel drain. */
-    List<Inbound> poll(long timeoutMs) {
+    List<Inbound> poll(long timeoutMs) throws IOException {
         if (closed) return Collections.emptyList();
         int ready;
         try {
             ready = timeoutMs <= 0 ? selector.selectNow() : selector.select(timeoutMs);
         } catch (IOException e) {
+            if (tcp != null) throw e;
             needsSync = true;
             log.accept("UDP_RECEIVE_FAILED selector " + e);
             return Collections.emptyList();
@@ -501,6 +518,7 @@ final class BridgeTransport implements AutoCloseable {
         // cannot invalidate a live iterator.
         List<SelectionKey> readyKeys = new ArrayList<>(selector.selectedKeys());
         selector.selectedKeys().clear();
+        if (tcp != null) return tcp.poll(readyKeys, MAX_PACKETS_PER_CHANNEL);
         List<Inbound> packets = Collections.emptyList();
         for (SelectionKey key : readyKeys) {
             if (!key.isValid() || !key.isReadable()) continue;
@@ -579,7 +597,16 @@ final class BridgeTransport implements AutoCloseable {
     }
 
     boolean hasRoute(RouteId route) {
+        if (tcp != null) return tcp.hasRoute(route);
         return route != null && route.isPinned() && activeRoutes.containsKey(route.key());
+    }
+
+    void expireUnsubscribedStream(long nowMs, boolean subscribed) {
+        if (tcp != null) tcp.expireUnsubscribed(nowMs, subscribed);
+    }
+
+    void disconnectStream() {
+        if (tcp != null) tcp.disconnect();
     }
 
     /**
@@ -606,16 +633,23 @@ final class BridgeTransport implements AutoCloseable {
 
     /** Sends strictly via the peer's exact operational pinned route; never falls back to wildcard. */
     void send(RouteId route, byte[] payload, InetSocketAddress target) throws IOException {
+        send(route, payload, target, false);
+    }
+
+    /** False means a new tracking sample was dropped rather than queued behind a slow stream. */
+    boolean send(RouteId route, byte[] payload, InetSocketAddress target, boolean tracking) throws IOException {
         if (closed) throw new IOException("Transport closed");
         if (route == null || !route.isPinned()) {
             throw new IOException("Refusing to send on unresolved route");
         }
+        if (tcp != null) return tcp.send(route, payload, target, tracking);
         BoundChannel bound = boundChannels.get(route.key());
         if (bound == null || !bound.channel.isOpen() || !activeRoutes.containsKey(route.key())) {
             throw new IOException("Local route lost or unavailable: " + route);
         }
         int written = bound.channel.send(ByteBuffer.wrap(payload), target);
         if (written < payload.length) throw new IOException("UDP send buffer full");
+        return true;
     }
 
     private void closeAllBound() {
@@ -626,6 +660,7 @@ final class BridgeTransport implements AutoCloseable {
 
     @Override public void close() {
         closed = true;
+        if (tcp != null) tcp.close();
         closeAllBound();
         closeWildcard();
         try { selector.close(); } catch (IOException ignored) {}
